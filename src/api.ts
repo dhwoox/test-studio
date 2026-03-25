@@ -580,4 +580,72 @@ export const api = {
                 body: JSON.stringify(performer),
             }),
     },
+
+    // ── Device Connection ────────────────────────────────
+    device: {
+        connect: (params: { ip: string; port?: string; gatewayId?: string; workingDir?: string }) =>
+            fetchJSON<{ ok: boolean; status: string; sessionId?: string; latencyMs?: number; environPath?: string | null; error?: string; logs?: string[] }>(
+                '/api/device/connect',
+                { method: 'POST', body: JSON.stringify({ ...params, workingDir: params.workingDir || resolveWorkingDirContext() }) },
+            ),
+        disconnect: (sessionId?: string) =>
+            fetchJSON<{ ok: boolean; status: string }>('/api/device/disconnect', {
+                method: 'POST', body: JSON.stringify({ sessionId }),
+            }),
+        status: (sessionId: string) =>
+            fetchJSON<{ ok: boolean; sessionId: string; status: string; ip: string; port: number; lastSeenAt: number; lastError: string | null }>(
+                `/api/device/status/${sessionId}`,
+            ),
+    },
+
+    // ── Test Runner ─────────────────────────────────────
+    test: {
+        run: async (
+            params: {
+                runnerId: string
+                testPaths: string[]
+                workingDir?: string
+                deviceIp?: string
+                devicePort?: string
+                gatewayId?: string
+            },
+            onEvent: (event: { type: string; [key: string]: any }) => void,
+            signal?: AbortSignal,
+        ): Promise<void> => {
+            const workingDir = resolveWorkingDirContext()
+            const res = await fetch(`${API_BASE}/api/test/run`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(workingDir ? { 'X-DOT-Working-Dir': workingDir } : {}),
+                },
+                body: JSON.stringify({ ...params, workingDir: params.workingDir || workingDir }),
+                signal,
+            })
+            if (!res.ok || !res.body) {
+                const text = await res.text().catch(() => res.statusText)
+                throw new StudioApiError({ error: text }, res.status)
+            }
+            const reader = res.body.getReader()
+            const dec = new TextDecoder()
+            let buf = ''
+            while (true) {
+                const { done, value } = await reader.read()
+                if (done) break
+                buf += dec.decode(value, { stream: true })
+                const parts = buf.split('\n\n')
+                buf = parts.pop() ?? ''
+                for (const part of parts) {
+                    const dataLine = part.split('\n').find((l) => l.startsWith('data: '))
+                    if (!dataLine) continue
+                    try {
+                        const parsed = JSON.parse(dataLine.slice(6))
+                        onEvent(parsed)
+                    } catch {
+                        // ignore malformed SSE
+                    }
+                }
+            }
+        },
+    },
 }

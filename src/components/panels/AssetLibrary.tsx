@@ -550,7 +550,7 @@ export default function AssetLibrary({ onClose }: { onClose?: () => void }) {
     return (
         <div className="figma-assets-panel">
             <div className="drawer-header">
-                <span className="drawer-header__title">Asset Library</span>
+                <span className="drawer-header__title">테스트 라이브러리</span>
                 {onClose && (
                     <button className="icon-btn" onClick={onClose} title="Close">
                         <X size={14} />
@@ -1046,7 +1046,7 @@ export default function AssetLibrary({ onClose }: { onClose?: () => void }) {
                                 <div className="figma-empty">
                                     {registryError ? (
                                         <span style={{ color: 'var(--tal-color)' }}>{(registryError as Error)?.message || 'Search failed.'}</span>
-                                    ) : registryQuery ? 'No results found.' : 'Search the DOT registry to discover and install assets.'}
+                                    ) : registryQuery ? '검색 결과가 없습니다.' : '테스트에 쓸 자산과 런타임 도구를 여기서 정리합니다.'}
                                 </div>
                             ) : (
                                 registryGroups.map((group) => (

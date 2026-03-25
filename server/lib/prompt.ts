@@ -124,7 +124,7 @@ function draftDisplayName(ref: Extract<PromptAssetRef, { kind: 'draft' }>, draft
 }
 
 function runtimeCapabilityDir(cwd: string) {
-    return path.join(path.resolve(cwd), '.dot-studio', 'runtime-capabilities')
+    return path.join(path.resolve(cwd), '.test-studio', 'runtime-capabilities')
 }
 
 async function writeCapabilityDocument(

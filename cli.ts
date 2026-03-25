@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// DOT Studio CLI — npx dot-studio [projectDir] [--no-open]
+// test-studio CLI — npx test-studio [projectDir] [--no-open]
 
 import fs from 'fs/promises'
 import { resolve, basename, dirname, join } from 'path'
@@ -181,7 +181,7 @@ async function promptForNpmUpdate(packageMeta: StudioPackageMeta) {
         child.on('error', reject)
     })
 
-    console.log(`Updated ${packageMeta.name} to ${latestVersion}. Run dot-studio again to start the new version.`)
+    console.log(`Updated ${packageMeta.name} to ${latestVersion}. Run test-stduio again to start the new version.`)
     return true
 }
 
@@ -221,13 +221,13 @@ const startServer = async () => {
         // Dynamic import to let env vars take effect before config.ts loads
         await import('./server/index.js')
 
-        console.log(`DOT Studio running at ${studioUrl}`)
+        console.log(`test-stduio running at ${studioUrl}`)
         if (openBrowser) {
             const open = await import('open')
             await open.default(studioUrl)
         }
     } catch (err) {
-        console.error('Failed to start DOT Studio:', err)
+        console.error('Failed to start test-stduio:', err)
         process.exit(1)
     }
 }

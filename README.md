@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="https://img.shields.io/npm/v/dot-studio?style=flat-square&color=ff6b6b" alt="npm version" />
+  <img src="https://img.shields.io/npm/v/test-stduio?style=flat-square&color=ff6b6b" alt="npm version" />
   <img src="https://img.shields.io/badge/node-%3E%3D20.19.0-brightgreen?style=flat-square" alt="node version" />
   <img src="https://img.shields.io/github/license/dance-of-tal/dance-of-tal?style=flat-square&color=blue" alt="license" />
   <img src="https://img.shields.io/badge/PRs-welcome-ff69b4?style=flat-square" alt="PRs welcome" />
 </p>
 
-<h1 align="center">🎭 DOT Studio</h1>
+<h1 align="center">🎭 test-stduio</h1>
 
 <p align="center">
   <strong>The visual workspace for composing and orchestrating AI agents.</strong><br />
@@ -20,14 +20,14 @@
 </p>
 
 <p align="center">
-  <img src=".github/screenshot.png" alt="DOT Studio Screenshot" width="800" />
+  <img src=".github/screenshot.png" alt="test-stduio Screenshot" width="800" />
 </p>
 
 ---
 
-## Why DOT Studio?
+## Why test-stduio?
 
-Most AI tools bury agent behavior behind hidden prompts and opaque configs. DOT Studio makes agent composition **visible, editable, and reusable**.
+Most AI tools bury agent behavior behind hidden prompts and opaque configs. test-stduio makes agent composition **visible, editable, and reusable**.
 
 Website: [danceoftal.com](https://danceoftal.com)
 
@@ -96,21 +96,21 @@ Create Tal and Dance drafts on the canvas, save them locally, and publish throug
 ### One-liner
 
 ```bash
-npx dot-studio .
+npx test-stduio .
 ```
 
 ### Global install
 
 ```bash
-npm install -g dot-studio
-dot-studio .
+npm install -g test-stduio
+test-stduio .
 ```
 
-> **Flags:** `dot-studio [projectDir]` · `dot-studio --no-open [projectDir]` · `dot-studio --port 3005 [projectDir]`
+> **Flags:** `test-stduio [projectDir]` · `test-stduio --no-open [projectDir]` · `test-stduio --port 3005 [projectDir]`
 >
-> If no port is specified, DOT Studio starts from `3001` and automatically picks the next free port when that port is already in use.
+> If no port is specified, test-stduio starts from `3001` and automatically picks the next free port when that port is already in use.
 >
-> When you launch the published CLI interactively, it checks npm for a newer `dot-studio` version and asks whether to update before starting.
+> When you launch the published CLI interactively, it checks npm for a newer `test-stduio` version and asks whether to update before starting.
 
 ---
 
@@ -157,7 +157,7 @@ npm pack
 
 Smoke test:
 ```bash
-npx dot-studio --no-open <projectDir>
+npx test-stduio --no-open <projectDir>
 ```
 
 ---

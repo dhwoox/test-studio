@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../../api';
-import { showToast } from '../../lib/toast';
 import { useStudioStore } from '../../store';
 import { mapSessionMessagesToChatMessages } from '../../lib/chat-messages';
-import { parseStudioSessionTitle, renameStudioSessionTitle } from '../../../shared/session-metadata';
+import { parseStudioSessionTitle } from '../../../shared/session-metadata';
 import {
     Check,
     ChevronRight,
@@ -11,17 +10,20 @@ import {
     EyeOff,
     Folder,
     GitBranch,
+    LayoutGrid,
     MessageSquare,
     Pencil,
     Plus,
+    Radio,
     Trash2,
     X,
 } from 'lucide-react';
+import type { CanvasModuleKind } from '../../store/types';
 import './StageExplorer.css';
 
 function stageLabel(workingDir: string) {
     const normalized = workingDir.trim().replace(/\/+$/, '');
-    return normalized.split(/[/\\]/).pop() || 'Working Directory';
+    return normalized.split(/[\/\\]/).pop() || 'Working Directory';
 }
 
 function LayerRow({
@@ -65,28 +67,17 @@ function LayerRow({
                     </span>
                 ) : null}
             </span>
-            {actions ? (
-                <span
-                    className="figma-layer-row__actions"
-                    onClick={(event) => event.stopPropagation()}
-                >
-                    {actions}
-                </span>
-            ) : null}
+            {actions ? <span className="figma-layer-row__actions" onClick={(event) => event.stopPropagation()}>{actions}</span> : null}
         </div>
     );
 }
 
 function actSessionTone(status: string): 'default' | 'success' | 'warn' | 'danger' {
     switch (status) {
-        case 'completed':
-            return 'success';
-        case 'interrupted':
-            return 'warn';
-        case 'failed':
-            return 'danger';
-        default:
-            return 'default';
+        case 'completed': return 'success';
+        case 'interrupted': return 'warn';
+        case 'failed': return 'danger';
+        default: return 'default';
     }
 }
 
@@ -99,7 +90,6 @@ export default function StageExplorer() {
         dividerDragging.current = true;
         const startY = e.clientY;
         const startH = stagesHeight;
-
         const onMove = (ev: MouseEvent) => {
             if (!dividerDragging.current) return;
             const delta = ev.clientY - startY;
@@ -117,6 +107,7 @@ export default function StageExplorer() {
         document.body.style.cursor = 'row-resize';
         document.body.style.userSelect = 'none';
     }, [stagesHeight]);
+
     const {
         stageId,
         workingDir,
@@ -137,8 +128,6 @@ export default function StageExplorer() {
         listStages,
         listSessions,
         deleteStage,
-        addPerformer,
-        addAct,
         selectPerformer,
         selectPerformerSession,
         selectAct,
@@ -148,25 +137,20 @@ export default function StageExplorer() {
         openPerformerEditor,
         openActEditor,
         closeEditor,
-        deleteSession,
-        deleteActSession,
         togglePerformerVisibility,
         toggleActVisibility,
         removePerformer,
         removeAct,
-        renameActSession,
+        canvasModules,
+        selectedCanvasModuleId,
+        addCanvasModule,
+        selectCanvasModule,
+        isTrackingOpen,
+        setTrackingOpen,
     } = useStudioStore();
 
     const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
     const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-    const [renamingSession, setRenamingSession] = useState<null | {
-        key: string
-        kind: 'performer' | 'act'
-        sessionId: string
-        currentTitle?: string
-        value: string
-    }>(null);
-
     useEffect(() => {
         listStages();
         listSessions();
@@ -183,22 +167,14 @@ export default function StageExplorer() {
                 const metadata = parseStudioSessionTitle(session.title);
                 const performerId = metadata?.performerId || null;
                 const performer = performerId ? performers.find((item) => item.id === performerId) || null : null;
-                if (!performer) {
-                    return null;
-                }
-                return {
-                    session,
-                    performerId,
-                    active: sessionMap[performer.id] === session.id,
-                };
+                if (!performer) return null;
+                return { session, performerId, active: sessionMap[performer.id] === session.id };
             })
             .filter((entry): entry is NonNullable<typeof entry> & { performerId: string } => !!entry && typeof entry.performerId === 'string');
 
         const seen = new Set<string>();
         return rows.filter((entry) => {
-            if (seen.has(entry.session.id)) {
-                return false;
-            }
+            if (seen.has(entry.session.id)) return false;
             seen.add(entry.session.id);
             return true;
         });
@@ -236,9 +212,7 @@ export default function StageExplorer() {
             const currentSession = currentSessionId
                 ? sessionsForAct.find((session) => session.id === currentSessionId) || sessionsForAct[0]
                 : sessionsForAct[0];
-            if (currentSession) {
-                map.set(actId, { status: currentSession.status });
-            }
+            if (currentSession) map.set(actId, { status: currentSession.status });
         });
         return map;
     }, [actSessionMap, actSessionsByActId]);
@@ -248,27 +222,23 @@ export default function StageExplorer() {
             id: performer.id,
             kind: 'performer' as const,
             label: performer.name,
-            meta: performer.model?.modelId || 'No model selected',
+            meta: performer.model?.modelId || 'Runner pending configuration',
             hidden: !!performer.hidden,
-            active: ((selectedPerformerId === performer.id) || (editingTarget?.type === 'performer' && editingTarget.id === performer.id))
-                && !selectedPerformerSessionId,
+            active: ((selectedPerformerId === performer.id) || (editingTarget?.type === 'performer' && editingTarget.id === performer.id)) && !selectedPerformerSessionId,
             children: performerSessionsById.get(performer.id) || [],
         }));
-
         const actRows = acts.map((act) => {
             const latestSession = latestActSessionMap.get(act.id);
             return {
                 id: act.id,
                 kind: 'act' as const,
                 label: act.name,
-                meta: latestSession ? `${latestSession.status} · ${act.nodes.length} nodes` : `${act.nodes.length} nodes`,
+                meta: latestSession ? `flow · ${latestSession.status} · ${act.nodes.length} steps` : `flow · ${act.nodes.length} steps`,
                 hidden: !!act.hidden,
-                active: ((selectedActId === act.id) || (editingTarget?.type === 'act' && editingTarget.id === act.id))
-                    && !selectedActSessionId,
+                active: ((selectedActId === act.id) || (editingTarget?.type === 'act' && editingTarget.id === act.id)) && !selectedActSessionId,
                 children: actSessionsByActId.get(act.id) || [],
             };
         });
-
         return [...performerRows, ...actRows];
     }, [actSessionsByActId, acts, editingTarget, latestActSessionMap, performerSessionsById, selectedActId, selectedActSessionId, selectedPerformerId, selectedPerformerSessionId, sharedPerformers]);
 
@@ -283,95 +253,36 @@ export default function StageExplorer() {
                 meta={shortPath}
                 active={entry.id === stageId}
                 onClick={() => loadStage(entry.id)}
-                actions={
-                    <button
-                        className="icon-btn remove-btn"
-                        onClick={() => deleteStage(entry.id)}
-                        title="Delete saved workspace"
-                    >
-                        <Trash2 size={10} />
-                    </button>
-                }
+                actions={<button className="icon-btn remove-btn" onClick={() => deleteStage(entry.id)} title="Delete saved workspace"><Trash2 size={10} /></button>}
             />
         );
     });
 
-    const toggleExpanded = (key: string) => {
-        setExpandedRows((current) => ({
-            ...current,
-            [key]: !current[key],
-        }));
-    };
+    const moduleCounts = useMemo(() => canvasModules.reduce<Record<CanvasModuleKind, number>>((acc, module) => {
+        acc[module.kind] += 1;
+        return acc;
+    }, {
+        testBench: 0,
+        testRunner: 0,
+        deviceConnection: 0,
+        stageTracking: 0,
+    }), [canvasModules]);
 
-    const performerSessionLabel = useCallback((session: { id: string; title?: string }) => {
-        const metadata = parseStudioSessionTitle(session.title);
-        return metadata?.label || (session as any).slug || session.id.slice(0, 8);
-    }, []);
+    const moduleRows = [
+        { key: 'workbench', kind: 'testBench' as const, label: 'Test Bench', meta: `${moduleCounts.testBench} active`, active: canvasModules.some((module) => module.kind === 'testBench'), icon: <LayoutGrid size={12} className={moduleCounts.testBench > 0 ? 'icon-active' : 'icon-muted'} /> },
+        { key: 'terminal', kind: 'testRunner' as const, label: 'Test Runner', meta: `${moduleCounts.testRunner} active`, active: canvasModules.some((module) => module.kind === 'testRunner'), icon: <MessageSquare size={12} className={moduleCounts.testRunner > 0 ? 'icon-active' : 'icon-muted'} /> },
+        { key: 'device', kind: 'deviceConnection' as const, label: 'Device Connection', meta: `${moduleCounts.deviceConnection} active`, active: canvasModules.some((module) => module.kind === 'deviceConnection'), icon: <Radio size={12} className={moduleCounts.deviceConnection > 0 ? 'icon-active' : 'icon-muted'} /> },
+        { key: 'tracking', kind: 'stageTracking' as const, label: 'Stage Tracking', meta: `${moduleCounts.stageTracking} active`, active: canvasModules.some((module) => module.kind === 'stageTracking') || isTrackingOpen, icon: <GitBranch size={12} className={moduleCounts.stageTracking > 0 || isTrackingOpen ? 'icon-active' : 'icon-muted'} /> },
+    ];
 
-    const beginRenamePerformerSession = useCallback((session: { id: string; title?: string }) => {
-        setRenamingSession({
-            key: `performer:${session.id}`,
-            kind: 'performer',
-            sessionId: session.id,
-            currentTitle: session.title,
-            value: performerSessionLabel(session),
-        });
-    }, [performerSessionLabel]);
+    const recentModules = useMemo(() => [...canvasModules].slice().reverse().slice(0, 8), [canvasModules]);
 
-    const beginRenameActSession = useCallback((session: { id: string; title: string }) => {
-        setRenamingSession({
-            key: `act:${session.id}`,
-            kind: 'act',
-            sessionId: session.id,
-            currentTitle: session.title,
-            value: session.title,
-        });
-    }, []);
-
-    const cancelRenameSession = useCallback(() => {
-        setRenamingSession(null);
-    }, []);
-
-    const commitRenameSession = useCallback(async () => {
-        if (!renamingSession) {
-            return;
-        }
-
-        const nextLabel = renamingSession.value.trim();
-        if (!nextLabel) {
-            cancelRenameSession();
-            return;
-        }
-
-        try {
-            if (renamingSession.kind === 'performer') {
-                const nextTitle = renameStudioSessionTitle(renamingSession.currentTitle, nextLabel);
-                if (!nextTitle) {
-                    throw new Error('Studio could not preserve thread metadata while renaming this session.');
-                }
-                await api.chat.updateSession(renamingSession.sessionId, nextTitle);
-                await listSessions();
-            } else {
-                renameActSession(renamingSession.sessionId, nextLabel);
-            }
-            setRenamingSession(null);
-        } catch (error) {
-            console.error('Failed to rename session', error);
-            showToast('Studio could not rename that thread.', 'error', {
-                title: 'Thread rename failed',
-                dedupeKey: `thread:rename:${renamingSession.sessionId}`,
-            });
-        }
-    }, [cancelRenameSession, listSessions, renameActSession, renamingSession]);
+    const toggleExpanded = (key: string) => setExpandedRows((current) => ({ ...current, [key]: !current[key] }));
 
     const openPerformer = (performerId: string) => {
         closeEditor();
         selectPerformerSession(null);
-        // Clear existing session binding so canvas shows an empty chat
-        useStudioStore.setState((state) => ({
-            sessionMap: { ...state.sessionMap, [performerId]: '' },
-            chats: { ...state.chats, [performerId]: [] },
-        }));
+        useStudioStore.setState((state) => ({ sessionMap: { ...state.sessionMap, [performerId]: '' }, chats: { ...state.chats, [performerId]: [] } }));
         selectPerformer(performerId);
         setActiveChatPerformer(performerId);
     };
@@ -380,29 +291,13 @@ export default function StageExplorer() {
         const metadata = parseStudioSessionTitle(session.title);
         useStudioStore.setState((state) => ({
             sessionMap: { ...state.sessionMap, [performerId]: session.id },
-            sessionConfigMap: {
-                ...state.sessionConfigMap,
-                [performerId]: metadata?.configHash || '',
-            },
+            sessionConfigMap: { ...state.sessionConfigMap, [performerId]: metadata?.configHash || '' },
         }));
         try {
             const messages = await api.chat.messages(session.id);
-            useStudioStore.setState((state) => ({
-                chats: {
-                    ...state.chats,
-                    [performerId]: mapSessionMessagesToChatMessages(messages),
-                },
-            }));
+            useStudioStore.setState((state) => ({ chats: { ...state.chats, [performerId]: mapSessionMessagesToChatMessages(messages) } }));
         } catch (error) {
             console.error('Failed to load session messages', error);
-            showToast('Studio could not load messages for that thread.', 'error', {
-                title: 'Thread load failed',
-                dedupeKey: `thread:load:${performerId}:${session.id}`,
-                actionLabel: 'Retry',
-                onAction: () => {
-                    void openPerformerSession(performerId, session)
-                },
-            });
         }
         closeEditor();
         selectPerformer(performerId);
@@ -426,305 +321,108 @@ export default function StageExplorer() {
         <div className="figma-explorer figma-explorer--stacked">
             <section className="figma-explorer-section figma-explorer-section--stages" style={{ flex: `0 0 ${stagesHeight}px` }}>
                 <div className="figma-explorer__subheader">
-                    <span className="figma-explorer__title">Stages</span>
-                    <button className="icon-btn" onClick={newStage} title="Open working directory">
-                        <Plus size={12} />
-                    </button>
+                    <span className="figma-explorer__title">워크스페이스</span>
+                    <button className="icon-btn" onClick={newStage} title="Open workspace root"><Plus size={12} /></button>
                 </div>
                 <div className="figma-explorer__context">
-                    <span className="figma-explorer__context-label">Current</span>
-                    <strong>{workingDir ? stageLabel(workingDir) : 'No working directory'}</strong>
-                    {workingDir ? (
-                        <span className="figma-explorer__context-path" title={workingDir}>
-                            {workingDir}
-                        </span>
-                    ) : null}
+                    <span className="figma-explorer__context-label">현재 루트</span>
+                    <strong>{workingDir ? stageLabel(workingDir) : '선택된 워크스페이스가 없습니다'}</strong>
+                    {workingDir ? <span className="figma-explorer__context-path" title={workingDir}>{workingDir}</span> : null}
                 </div>
-                <div className="figma-explorer__tree figma-scroll">
-                    {stageRows.length > 0 ? stageRows : <div className="figma-empty">No saved working directories</div>}
-                </div>
+                <div className="figma-explorer__tree figma-scroll">{stageRows.length > 0 ? stageRows : <div className="figma-empty">저장된 워크스페이스가 없습니다</div>}</div>
             </section>
-
             <div className="figma-explorer__divider" onMouseDown={onDividerMouseDown} />
-
             <section className="figma-explorer-section figma-explorer-section--threads">
-                <div className="figma-explorer__subheader">
-                    <span className="figma-explorer__title">Threads</span>
-                    <div className="figma-explorer__actions">
-                        <button
-                            className="icon-btn"
-                            onClick={() => addPerformer(`Performer ${sharedPerformers.length + 1}`, 80 + (sharedPerformers.length * 24), 80 + (sharedPerformers.length * 18))}
-                            title="Add performer"
-                        >
-                            <MessageSquare size={12} />
-                        </button>
-                        <button className="icon-btn" onClick={() => addAct()} title="Add act">
-                            <GitBranch size={12} />
-                        </button>
-                    </div>
-                </div>
+                <div className="figma-explorer__subheader"><span className="figma-explorer__title">모듈 목록</span></div>
                 <div className="figma-explorer__tree figma-scroll">
-                    {threadRows.length > 0 ? threadRows.map((row) => {
-                        const rowKey = `${row.kind}-${row.id}`;
-                        const expanded = expandedRows[rowKey] ?? false;
-
-                        return (
-                            <div key={rowKey} className="figma-thread-group">
-                                {/* ── Thread Row ── */}
-                                <div
-                                    role="button"
-                                    tabIndex={0}
-                                    className={[
-                                        'figma-thread-card',
-                                        row.active ? 'active' : '',
-                                        row.hidden ? 'muted' : '',
-                                    ].filter(Boolean).join(' ')}
+                    <div className="figma-subsection">
+                        <div className="figma-subsection__head"><span className="figma-subsection__title">Canvas modules</span></div>
+                        <div className="figma-subsection__list">
+                            {moduleRows.map((row) => (
+                                <LayerRow
+                                    key={row.key}
+                                    icon={row.icon}
+                                    label={row.label}
+                                    meta={row.meta}
+                                    metaTone={row.active ? 'success' : 'default'}
+                                    active={row.active}
                                     onClick={() => {
-                                        if (row.kind === 'performer') {
-                                            openPerformer(row.id);
-                                            return;
-                                        }
-                                        openAct(row.id);
+                                        const id = addCanvasModule(row.kind);
+                                        if (row.kind === 'stageTracking') setTrackingOpen(true);
+                                        selectCanvasModule(id);
                                     }}
-                                    onKeyDown={(event) => {
-                                        if ((event.key === 'Enter' || event.key === ' ')) {
-                                            event.preventDefault();
-                                            if (row.kind === 'performer') openPerformer(row.id);
-                                            else openAct(row.id);
-                                        }
-                                    }}
-                                >
-                                    {/* Toggle chevron – always visible */}
-                                    <span
-                                        className={`figma-thread-card__chevron ${expanded ? 'is-open' : ''}`}
-                                        onClick={(event) => {
-                                            event.stopPropagation();
-                                            toggleExpanded(rowKey);
-                                        }}
-                                    >
-                                        <ChevronRight size={12} />
-                                    </span>
-
-                                    {/* Type icon */}
-                                    <span className="figma-thread-card__icon">
-                                        {row.kind === 'performer'
-                                            ? <MessageSquare size={13} />
-                                            : <GitBranch size={13} />}
-                                    </span>
-
-                                    {/* Name */}
-                                    <span className="figma-thread-card__body">
-                                        <span className="figma-thread-card__name">{row.label}</span>
-                                    </span>
-
-                                    {/* Always-visible actions */}
-                                    <span
-                                        className="figma-thread-card__actions"
-                                        onClick={(event) => event.stopPropagation()}
-                                    >
-                                        {pendingDelete === rowKey ? (
-                                            /* ── Inline delete confirmation ── */
-                                            <>
-                                                <span className="figma-thread-card__delete-label">Delete?</span>
-                                                <button
-                                                    className="icon-btn remove-btn"
-                                                    onClick={() => {
-                                                        setPendingDelete(null);
-                                                        if (row.kind === 'performer') {
-                                                            removePerformer(row.id);
-                                                        } else {
-                                                            removeAct(row.id);
-                                                        }
-                                                    }}
-                                                    title="Confirm delete"
-                                                >
-                                                    <Check size={11} />
-                                                </button>
-                                                <button
-                                                    className="icon-btn"
-                                                    onClick={() => setPendingDelete(null)}
-                                                    title="Cancel delete"
-                                                >
-                                                    <X size={11} />
-                                                </button>
-                                            </>
-                                        ) : (
-                                            /* ── Normal actions ── */
-                                            <>
-                                                <button
-                                                    className={`icon-btn ${row.hidden ? 'visibility-off' : 'visibility-on'}`}
-                                                    onClick={() => {
-                                                        if (row.kind === 'performer') {
-                                                            togglePerformerVisibility(row.id);
-                                                            return;
-                                                        }
-                                                        toggleActVisibility(row.id);
-                                                    }}
-                                                    title={row.hidden ? `Show ${row.kind}` : `Hide ${row.kind}`}
-                                                >
-                                                    {row.hidden ? <EyeOff size={11} /> : <Eye size={11} />}
-                                                </button>
-                                                <button
-                                                    className={`icon-btn ${(editingTarget?.type === row.kind && editingTarget.id === row.id) ? 'icon-btn--active' : ''}`}
-                                                    onClick={() => {
-                                                        if (row.kind === 'performer') {
-                                                            openPerformerEditor(row.id, 'performer-runtime');
-                                                            setActiveChatPerformer(row.id);
-                                                            return;
-                                                        }
-                                                        openActEditor(row.id, 'act-structure');
-                                                    }}
-                                                    title={`Edit ${row.kind}`}
-                                                >
-                                                    <Pencil size={11} />
-                                                </button>
-                                                <button
-                                                    className="icon-btn remove-btn"
-                                                    onClick={() => setPendingDelete(rowKey)}
-                                                    title={`Delete ${row.kind}`}
-                                                >
-                                                    <Trash2 size={11} />
-                                                </button>
-                                            </>
-                                        )}
-                                    </span>
-                                </div>
-                                {expanded ? (
-                                    <div className="figma-thread-children">
-                                        {row.kind === 'performer' ? (
-                                            row.children.length > 0 ? row.children.map((entry) => (
-                                                <LayerRow
-                                                    key={entry.session.id}
-                                                    icon={<MessageSquare size={11} className={entry.active ? 'icon-active' : 'icon-muted'} />}
-                                                    label={renamingSession?.key === `performer:${entry.session.id}` ? (
-                                                        <input
-                                                            autoFocus
-                                                            className="figma-thread-inline-input"
-                                                            value={renamingSession.value}
-                                                            onChange={(event) => setRenamingSession((current) => current ? { ...current, value: event.target.value } : current)}
-                                                            onClick={(event) => event.stopPropagation()}
-                                                            onKeyDown={(event) => {
-                                                                if (event.key === 'Enter') {
-                                                                    event.preventDefault();
-                                                                    void commitRenameSession();
-                                                                } else if (event.key === 'Escape') {
-                                                                    event.preventDefault();
-                                                                    cancelRenameSession();
-                                                                }
-                                                            }}
-                                                        />
-                                                    ) : performerSessionLabel(entry.session)}
-                                                    meta={entry.active ? 'Current thread' : 'Saved thread'}
-                                                    metaTone={entry.active ? 'success' : 'default'}
-                                                    active={selectedPerformerSessionId === entry.session.id}
-                                                    onClick={renamingSession?.key === `performer:${entry.session.id}` ? undefined : () => openPerformerSession(row.id, entry.session)}
-                                                    actions={
-                                                        renamingSession?.key === `performer:${entry.session.id}` ? (
-                                                            <>
-                                                                <button className="icon-btn" onClick={() => void commitRenameSession()} title="Save name">
-                                                                    <Check size={10} />
-                                                                </button>
-                                                                <button className="icon-btn" onClick={cancelRenameSession} title="Cancel rename">
-                                                                    <X size={10} />
-                                                                </button>
-                                                            </>
-                                                        ) : (
-                                                            <>
-                                                                <button
-                                                                    className="icon-btn"
-                                                                    onClick={() => beginRenamePerformerSession(entry.session)}
-                                                                    title="Rename session"
-                                                                >
-                                                                    <Pencil size={10} />
-                                                                </button>
-                                                                <button
-                                                                    className="icon-btn remove-btn"
-                                                                    onClick={() => deleteSession(entry.session.id)}
-                                                                    title="Delete session"
-                                                                >
-                                                                    <Trash2 size={10} />
-                                                                </button>
-                                                            </>
-                                                        )
-                                                    }
-                                                />
-                                            )) : (
-                                                <div className="figma-empty figma-empty--tight figma-empty--nested">
-                                                    No threads yet
-                                                </div>
-                                            )
-                                        ) : (
-                                            row.children.length > 0 ? row.children.map((session) => (
-                                                <LayerRow
-                                                    key={session.id}
-                                                    icon={<MessageSquare size={11} className={selectedActSessionId === session.id ? 'icon-active' : 'icon-muted'} />}
-                                                    label={renamingSession?.key === `act:${session.id}` ? (
-                                                        <input
-                                                            autoFocus
-                                                            className="figma-thread-inline-input"
-                                                            value={renamingSession.value}
-                                                            onChange={(event) => setRenamingSession((current) => current ? { ...current, value: event.target.value } : current)}
-                                                            onClick={(event) => event.stopPropagation()}
-                                                            onKeyDown={(event) => {
-                                                                if (event.key === 'Enter') {
-                                                                    event.preventDefault();
-                                                                    void commitRenameSession();
-                                                                } else if (event.key === 'Escape') {
-                                                                    event.preventDefault();
-                                                                    cancelRenameSession();
-                                                                }
-                                                            }}
-                                                        />
-                                                    ) : session.title}
-                                                    meta={actSessionMap[row.id] === session.id ? `Current · ${session.status}` : session.status}
-                                                    metaTone={actSessionTone(session.status)}
-                                                    active={selectedActSessionId === session.id}
-                                                    onClick={renamingSession?.key === `act:${session.id}` ? undefined : () => openActSession(row.id, session.id)}
-                                                    actions={
-                                                        renamingSession?.key === `act:${session.id}` ? (
-                                                            <>
-                                                                <button className="icon-btn" onClick={() => void commitRenameSession()} title="Save name">
-                                                                    <Check size={10} />
-                                                                </button>
-                                                                <button className="icon-btn" onClick={cancelRenameSession} title="Cancel rename">
-                                                                    <X size={10} />
-                                                                </button>
-                                                            </>
-                                                        ) : (
-                                                            <>
-                                                                <button
-                                                                    className="icon-btn"
-                                                                    onClick={() => beginRenameActSession(session)}
-                                                                    title="Rename act session"
-                                                                >
-                                                                    <Pencil size={10} />
-                                                                </button>
-                                                                <button
-                                                                    className="icon-btn remove-btn"
-                                                                    onClick={() => deleteActSession(session.id)}
-                                                                    title="Delete act session"
-                                                                >
-                                                                    <Trash2 size={10} />
-                                                                </button>
-                                                            </>
-                                                        )
-                                                    }
-                                                />
-                                            )) : (
-                                                <div className="figma-empty figma-empty--tight figma-empty--nested">
-                                                    No threads yet
-                                                </div>
-                                            )
-                                        )}
-                                    </div>
-                                ) : null}
-                            </div>
-                        );
-                    }) : (
-                        <div className="figma-empty">
-                            Add a performer or act to start building this stage.
+                                />
+                            ))}
                         </div>
-                    )}
+                    </div>
+                    {recentModules.length > 0 ? (
+                        <div className="figma-subsection">
+                            <div className="figma-subsection__head"><span className="figma-subsection__title">생성된 모듈</span><span className="figma-subsection__meta">{canvasModules.length} total</span></div>
+                            <div className="figma-subsection__list">
+                                {recentModules.map((module) => (
+                                    <LayerRow
+                                        key={module.id}
+                                        icon={
+                                            module.kind === 'testBench' ? <LayoutGrid size={12} className={selectedCanvasModuleId === module.id ? 'icon-active' : 'icon-muted'} />
+                                                : module.kind === 'testRunner' ? <MessageSquare size={12} className={selectedCanvasModuleId === module.id ? 'icon-active' : 'icon-muted'} />
+                                                    : module.kind === 'deviceConnection' ? <Radio size={12} className={selectedCanvasModuleId === module.id ? 'icon-active' : 'icon-muted'} />
+                                                        : <GitBranch size={12} className={selectedCanvasModuleId === module.id ? 'icon-active' : 'icon-muted'} />
+                                        }
+                                        label={module.title}
+                                        meta={module.id.replace('canvas-module-', '#')}
+                                        active={selectedCanvasModuleId === module.id}
+                                        onClick={() => selectCanvasModule(module.id)}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                    ) : null}
+                    {threadRows.length > 0 ? (
+                        <div className="figma-subsection">
+                            <div className="figma-subsection__head"><span className="figma-subsection__title">실행 세션</span><span className="figma-subsection__meta">{threadRows.length} items</span></div>
+                            {threadRows.map((row) => {
+                                const rowKey = `${row.kind}-${row.id}`;
+                                const expanded = expandedRows[rowKey] ?? false;
+                                return (
+                                    <div key={rowKey} className="figma-thread-group">
+                                        <div role="button" tabIndex={0} className={['figma-thread-card', row.active ? 'active' : '', row.hidden ? 'muted' : ''].filter(Boolean).join(' ')} onClick={() => { if (row.kind === 'performer') openPerformer(row.id); else openAct(row.id); }}>
+                                            <span className={`figma-thread-card__chevron ${expanded ? 'is-open' : ''}`} onClick={(event) => { event.stopPropagation(); toggleExpanded(rowKey); }}><ChevronRight size={12} /></span>
+                                            <span className="figma-thread-card__icon">{row.kind === 'performer' ? <MessageSquare size={13} /> : <GitBranch size={13} />}</span>
+                                            <span className="figma-thread-card__body"><span className="figma-thread-card__name">{row.label}</span></span>
+                                            <span className="figma-thread-card__actions" onClick={(event) => event.stopPropagation()}>
+                                                {pendingDelete === rowKey ? (
+                                                    <>
+                                                        <span className="figma-thread-card__delete-label">Delete?</span>
+                                                        <button className="icon-btn remove-btn" onClick={() => { setPendingDelete(null); if (row.kind === 'performer') removePerformer(row.id); else removeAct(row.id); }} title="Confirm delete"><Check size={11} /></button>
+                                                        <button className="icon-btn" onClick={() => setPendingDelete(null)} title="Cancel delete"><X size={11} /></button>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <button className={`icon-btn ${row.hidden ? 'visibility-off' : 'visibility-on'}`} onClick={() => { if (row.kind === 'performer') { togglePerformerVisibility(row.id); return; } toggleActVisibility(row.id); }} title={row.hidden ? `Show ${row.kind}` : `Hide ${row.kind}`}>{row.hidden ? <EyeOff size={11} /> : <Eye size={11} />}</button>
+                                                        <button className={`icon-btn ${(editingTarget?.type === row.kind && editingTarget.id === row.id) ? 'icon-btn--active' : ''}`} onClick={() => { if (row.kind === 'performer') { openPerformerEditor(row.id, 'performer-runtime'); setActiveChatPerformer(row.id); return; } openActEditor(row.id, 'act-structure'); }} title={`Edit ${row.kind}`}><Pencil size={11} /></button>
+                                                        <button className="icon-btn remove-btn" onClick={() => setPendingDelete(rowKey)} title={`Delete ${row.kind}`}><Trash2 size={11} /></button>
+                                                    </>
+                                                )}
+                                            </span>
+                                        </div>
+                                        {expanded ? (
+                                            <div className="figma-thread-children">
+                                                {row.kind === 'performer' ? (
+                                                    row.children.length > 0 ? row.children.map((entry) => (
+                                                        <LayerRow key={entry.session.id} icon={<MessageSquare size={11} className={entry.active ? 'icon-active' : 'icon-muted'} />} label={(parseStudioSessionTitle(entry.session.title)?.label || entry.session.id.slice(0, 8))} meta={entry.active ? '현재 실행' : '저장된 실행'} metaTone={entry.active ? 'success' : 'default'} active={selectedPerformerSessionId === entry.session.id} onClick={() => openPerformerSession(row.id, entry.session)} />
+                                                    )) : <div className="figma-empty figma-empty--tight figma-empty--nested">저장된 실행이 없습니다</div>
+                                                ) : (
+                                                    row.children.length > 0 ? row.children.map((session) => (
+                                                        <LayerRow key={session.id} icon={<MessageSquare size={11} className={selectedActSessionId === session.id ? 'icon-active' : 'icon-muted'} />} label={session.title} meta={actSessionMap[row.id] === session.id ? `현재 실행 · ${session.status}` : session.status} metaTone={actSessionTone(session.status)} active={selectedActSessionId === session.id} onClick={() => openActSession(row.id, session.id)} />
+                                                    )) : <div className="figma-empty figma-empty--tight figma-empty--nested">저장된 실행이 없습니다</div>
+                                                )}
+                                            </div>
+                                        ) : null}
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    ) : null}
                 </div>
             </section>
         </div>

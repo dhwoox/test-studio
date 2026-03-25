@@ -1,11 +1,23 @@
 import { useEffect, useMemo } from 'react'
 import { useAgents } from '../../hooks/queries'
 
+type AgentOption = {
+    name: string
+    model?: string
+    description?: string
+    color?: string
+    mode?: 'subagent' | 'primary' | 'all'
+    hidden?: boolean
+    native?: boolean
+    variant?: string
+}
+
 type AgentSelectProps = {
     value: string | null | undefined
     onChange: (value: string | null) => void
     className?: string
     compact?: boolean
+    label?: string
     titlePrefix?: string
     disabled?: boolean
 }
@@ -23,13 +35,36 @@ export default function AgentSelect({
     onChange,
     className,
     compact = false,
+    label = 'Agent',
     titlePrefix = 'Agent',
     disabled = false,
 }: AgentSelectProps) {
     const { data: agents = [] } = useAgents(true)
     const visibleAgents = useMemo(
-        () => agents
-            .filter((agent) => !agent.hidden && (agent.mode === 'primary' || agent.mode === 'all'))
+        () => {
+            const baseAgents = agents
+                .filter((agent) => !agent.hidden && (agent.mode === 'primary' || agent.mode === 'all'))
+            const withDefaults: AgentOption[] = [...baseAgents]
+
+            if (!withDefaults.some((agent) => agent.name === 'build')) {
+                withDefaults.push({
+                    name: 'build',
+                    description: 'Default build mode',
+                    mode: 'primary',
+                    native: true,
+                })
+            }
+
+            if (!withDefaults.some((agent) => agent.name === 'plan')) {
+                withDefaults.push({
+                    name: 'plan',
+                    description: 'Planning mode',
+                    mode: 'primary',
+                    native: true,
+                })
+            }
+
+            return withDefaults
             .sort((left, right) => {
                 const order = (name: string) => {
                     if (name === 'build') return 0
@@ -37,7 +72,8 @@ export default function AgentSelect({
                     return 10
                 }
                 return order(left.name) - order(right.name) || left.name.localeCompare(right.name)
-            }),
+            })
+        },
         [agents],
     )
     const selectedAgent = useMemo(
@@ -57,7 +93,7 @@ export default function AgentSelect({
 
     return (
         <label className={className || 'model-variant-select'}>
-            {!compact ? <span>Agent</span> : null}
+            {!compact ? <span>{label}</span> : null}
             <select
                 className="text-input"
                 value={value || ''}

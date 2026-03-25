@@ -1,5 +1,5 @@
 import type { StateCreator } from 'zustand'
-import type { StudioState, WorkspaceSlice } from './types'
+import type { CanvasModuleConnection, CanvasModuleInstance, CanvasModuleKind, DeviceConnectionDraft, StudioState, TestRunSummary, WorkspaceSlice } from './types'
 import { api, setApiWorkingDirContext } from '../api'
 import { showToast } from '../lib/toast'
 import {
@@ -19,8 +19,90 @@ import { createActActions } from './actSlice'
 export const performerIdCounter = { value: 0 }
 export const markdownEditorIdCounter = { value: 0 }
 export const canvasTerminalIdCounter = { value: 0 }
+export const canvasModuleIdCounter = { value: 0 }
 const TRACKING_WINDOW_ID = 'stage-tracking-window'
 const genEdgeId = () => `edge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+const genCanvasConnectionId = () => `canvas-connection-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+const genCanvasModuleId = () => {
+    canvasModuleIdCounter.value += 1
+    return `canvas-module-${canvasModuleIdCounter.value}`
+}
+
+function moduleDefaults(kind: CanvasModuleKind) {
+    switch (kind) {
+        case 'testBench':
+            return { title: 'Test Bench', width: 720, height: 460, x: 120, y: 96 }
+        case 'testRunner':
+            return { title: 'Test Runner', width: 760, height: 420, x: 220, y: 220 }
+        case 'deviceConnection':
+            return { title: 'Device Connection', width: 360, height: 280, x: 200, y: 120 }
+        case 'stageTracking':
+            return { title: 'Stage Tracking', width: 420, height: 320, x: 280, y: 120 }
+    }
+}
+
+function createCanvasModule(kind: CanvasModuleKind, offset = 0): CanvasModuleInstance {
+    const base = moduleDefaults(kind)
+    return {
+        id: genCanvasModuleId(),
+        kind,
+        title: base.title,
+        width: base.width,
+        height: base.height,
+        x: base.x + (offset * 24),
+        y: base.y + (offset * 24),
+    }
+}
+
+function createInitialCanvasModules(): CanvasModuleInstance[] {
+    return [createCanvasModule('testBench')]
+}
+
+function createEmptyRunSummary(): TestRunSummary {
+    return {
+        total: 0,
+        selected: 0,
+        passed: 0,
+        failed: 0,
+        pending: 0,
+        running: false,
+        currentTestPath: null,
+        lastRunAt: null,
+    }
+}
+
+function createEmptyDeviceDraft(): DeviceConnectionDraft {
+    return {
+        ip: '',
+        port: '51211',
+        gatewayId: '',
+        status: 'disconnected',
+        sessionId: null,
+        lastConnectedAt: null,
+        lastError: null,
+        recentLogs: [],
+    }
+}
+
+function categoryFromTestPath(testPath: string) {
+    const filename = testPath.split('/').pop() || testPath
+    const stem = filename.replace(/\.py$/i, '').replace(/^test/i, '')
+    const parts = stem.split('_').filter(Boolean)
+    if (parts.length >= 2) return parts.slice(0, 2).join('_')
+    return stem || 'misc'
+}
+
+function canConnectModules(
+    fromModule: CanvasModuleInstance | undefined,
+    toModule: CanvasModuleInstance | undefined,
+): { ok: boolean; reason?: string } {
+    if (!fromModule || !toModule) return { ok: false, reason: 'invalid modules' }
+    if (fromModule.id === toModule.id) return { ok: false, reason: 'same module' }
+    if (fromModule.kind === toModule.kind) return { ok: false, reason: 'same type' }
+    if (fromModule.kind === 'deviceConnection' && toModule.kind === 'testBench') return { ok: true }
+    if (fromModule.kind === 'testBench' && toModule.kind === 'testRunner') return { ok: true }
+    return { ok: false, reason: 'unsupported edge' }
+}
 
 // ── Path Utilities ──────────────────────────────────────
 function normalizePath(dir: string): string {
@@ -95,6 +177,8 @@ export const createWorkspaceSlice: StateCreator<
     selectedPerformerId: null,
     selectedPerformerSessionId: null,
     selectedMarkdownEditorId: null,
+    selectedTestPath: null,
+    benchTestPaths: [],
     focusedPerformerId: null,
     focusedActId: null,
     selectedActId: null,
@@ -102,13 +186,29 @@ export const createWorkspaceSlice: StateCreator<
     inspectorFocus: null,
     stageList: [],
     stageDirty: false,
-    theme: (localStorage.getItem('dot-theme') as 'light' | 'dark') || 'light',
+    theme: ((localStorage.getItem('test-stduio-theme') || localStorage.getItem('dot-theme')) as 'light' | 'dark') || 'light',
     workingDir: '',
     isTerminalOpen: false,
     isTrackingOpen: false,
     isAssetLibraryOpen: false,
     canvasTerminals: [],
     trackingWindow: null,
+    canvasModules: createInitialCanvasModules(),
+    canvasModuleConnections: [],
+    selectedCanvasModuleId: null,
+    deviceConnectionDrafts: {},
+    benchDeviceBinding: {},
+    runnerBenchBinding: {},
+    benchSelectedTests: {},
+    benchFocusedTest: {},
+    testRunSummaryByBench: {},
+    testRunSummaryByRunner: {},
+    testCatalog: [],
+    capturedEvents: {},
+    showWorkbenchPanel: true,
+    showRunningTerminalPanel: true,
+    showOpenCodePanel: true,
+    showDeviceConnectionPanel: true,
 
     setTerminalOpen: (open) => set({ isTerminalOpen: open }),
     setTrackingOpen: (open) => set((state) => {
@@ -118,7 +218,7 @@ export const createWorkspaceSlice: StateCreator<
             trackingWindow: open
                 ? (state.trackingWindow || {
                     id: TRACKING_WINDOW_ID,
-                    title: 'Stage Tracking',
+                    title: '변경 추적',
                     position: { x: 260, y: 180 },
                     width: 420,
                     height: 360,
@@ -128,9 +228,223 @@ export const createWorkspaceSlice: StateCreator<
         }
     }),
     setAssetLibraryOpen: (open) => set({ isAssetLibraryOpen: open }),
+    addCanvasModule: (kind) => {
+        const state = get()
+        const next = createCanvasModule(kind, state.canvasModules.filter((module) => module.kind === kind).length)
+        const benchSelectedTests = { ...state.benchSelectedTests }
+        const benchFocusedTest = { ...state.benchFocusedTest }
+        const benchDeviceBinding = { ...state.benchDeviceBinding }
+        const runnerBenchBinding = { ...state.runnerBenchBinding }
+        const testRunSummaryByBench = { ...state.testRunSummaryByBench }
+        const testRunSummaryByRunner = { ...state.testRunSummaryByRunner }
+        const deviceConnectionDrafts = { ...state.deviceConnectionDrafts }
+
+        if (kind === 'testBench') {
+            benchSelectedTests[next.id] = []
+            benchFocusedTest[next.id] = null
+            benchDeviceBinding[next.id] = null
+            testRunSummaryByBench[next.id] = createEmptyRunSummary()
+        } else if (kind === 'testRunner') {
+            runnerBenchBinding[next.id] = null
+            testRunSummaryByRunner[next.id] = createEmptyRunSummary()
+        } else if (kind === 'deviceConnection') {
+            deviceConnectionDrafts[next.id] = createEmptyDeviceDraft()
+        }
+        set({
+            canvasModules: [...state.canvasModules, next],
+            selectedCanvasModuleId: next.id,
+            benchSelectedTests,
+            benchFocusedTest,
+            benchDeviceBinding,
+            runnerBenchBinding,
+            testRunSummaryByBench,
+            testRunSummaryByRunner,
+            deviceConnectionDrafts,
+            stageDirty: true,
+        })
+        return next.id
+    },
+    removeCanvasModule: (id) => set((state) => {
+        const nextModules = state.canvasModules.filter((module) => module.id !== id)
+        const nextConnections = state.canvasModuleConnections.filter((connection) => connection.from !== id && connection.to !== id)
+        const { [id]: _removedDraft, ...deviceConnectionDrafts } = state.deviceConnectionDrafts
+        const { [id]: _removedBenchTests, ...benchSelectedTests } = state.benchSelectedTests
+        const { [id]: _removedBenchFocus, ...benchFocusedTest } = state.benchFocusedTest
+        const { [id]: _removedBenchSummary, ...testRunSummaryByBench } = state.testRunSummaryByBench
+        const { [id]: _removedRunnerSummary, ...testRunSummaryByRunner } = state.testRunSummaryByRunner
+        const benchDeviceBinding = Object.fromEntries(Object.entries(state.benchDeviceBinding).map(([benchId, deviceId]) => [benchId, deviceId === id ? null : deviceId])) as Record<string, string | null>
+        delete benchDeviceBinding[id]
+        const runnerBenchBinding = Object.fromEntries(Object.entries(state.runnerBenchBinding).map(([runnerId, benchId]) => [runnerId, benchId === id ? null : benchId])) as Record<string, string | null>
+        delete runnerBenchBinding[id]
+        return {
+            canvasModules: nextModules,
+            canvasModuleConnections: nextConnections,
+            selectedCanvasModuleId: state.selectedCanvasModuleId === id ? (nextModules[nextModules.length - 1]?.id || null) : state.selectedCanvasModuleId,
+            deviceConnectionDrafts,
+            benchSelectedTests,
+            benchFocusedTest,
+            benchDeviceBinding,
+            runnerBenchBinding,
+            testRunSummaryByBench,
+            testRunSummaryByRunner,
+            stageDirty: true,
+        }
+    }),
+    selectCanvasModule: (id) => set({ selectedCanvasModuleId: id }),
+    updateCanvasModulePosition: (id, x, y) => set((state) => ({
+        canvasModules: state.canvasModules.map((module) => module.id === id ? { ...module, x, y } : module),
+        selectedCanvasModuleId: id,
+        stageDirty: true,
+    })),
+    connectCanvasModules: (fromId, toId) => {
+        const state = get()
+        const fromModule = state.canvasModules.find((module) => module.id === fromId)
+        const toModule = state.canvasModules.find((module) => module.id === toId)
+        const verdict = canConnectModules(fromModule, toModule)
+        if (!verdict.ok) return verdict
+
+        const duplicate = state.canvasModuleConnections.some((connection) => connection.from === fromId && connection.to === toId)
+        if (duplicate) return { ok: true }
+
+        const nextConnections: CanvasModuleConnection[] = state.canvasModuleConnections
+            .filter((connection) => !(fromModule?.kind === 'deviceConnection' && toModule?.kind === 'testBench' && connection.to === toId))
+            .filter((connection) => !(fromModule?.kind === 'testBench' && toModule?.kind === 'testRunner' && connection.to === toId))
+            .concat({ id: genCanvasConnectionId(), from: fromId, to: toId })
+
+        const benchDeviceBinding = { ...state.benchDeviceBinding }
+        const runnerBenchBinding = { ...state.runnerBenchBinding }
+        if (fromModule?.kind === 'deviceConnection' && toModule?.kind === 'testBench') {
+            benchDeviceBinding[toId] = fromId
+        }
+        if (fromModule?.kind === 'testBench' && toModule?.kind === 'testRunner') {
+            runnerBenchBinding[toId] = fromId
+        }
+        set({
+            canvasModuleConnections: nextConnections,
+            benchDeviceBinding,
+            runnerBenchBinding,
+            stageDirty: true,
+        })
+        return { ok: true }
+    },
+    disconnectCanvasModules: (connectionId) => set((state) => {
+        const removed = state.canvasModuleConnections.find((connection) => connection.id === connectionId) || null
+        const nextConnections = state.canvasModuleConnections.filter((connection) => connection.id !== connectionId)
+        const benchDeviceBinding = { ...state.benchDeviceBinding }
+        const runnerBenchBinding = { ...state.runnerBenchBinding }
+        if (removed) {
+            const fromModule = state.canvasModules.find((module) => module.id === removed.from)
+            const toModule = state.canvasModules.find((module) => module.id === removed.to)
+            if (fromModule?.kind === 'deviceConnection' && toModule?.kind === 'testBench') {
+                benchDeviceBinding[removed.to] = null
+            }
+            if (fromModule?.kind === 'testBench' && toModule?.kind === 'testRunner') {
+                runnerBenchBinding[removed.to] = null
+            }
+        }
+        return {
+            canvasModuleConnections: nextConnections,
+            benchDeviceBinding,
+            runnerBenchBinding,
+            stageDirty: true,
+        }
+    }),
+    setBenchSelectedTests: (benchId, paths) => set((state) => {
+        const unique = Array.from(new Set(paths))
+        const focused = state.benchFocusedTest[benchId]
+        const nextFocused = focused && unique.includes(focused) ? focused : (unique[0] || null)
+        return {
+            benchSelectedTests: {
+                ...state.benchSelectedTests,
+                [benchId]: unique,
+            },
+            benchFocusedTest: {
+                ...state.benchFocusedTest,
+                [benchId]: nextFocused,
+            },
+            selectedTestPath: nextFocused,
+            benchTestPaths: unique,
+            testRunSummaryByBench: {
+                ...state.testRunSummaryByBench,
+                [benchId]: {
+                    ...(state.testRunSummaryByBench[benchId] || createEmptyRunSummary()),
+                    total: state.testCatalog.length,
+                    selected: unique.length,
+                    pending: Math.max((state.testRunSummaryByBench[benchId]?.pending || 0), unique.length),
+                },
+            },
+            stageDirty: true,
+        }
+    }),
+    setBenchFocusedTest: (benchId, path) => set((state) => ({
+        benchFocusedTest: {
+            ...state.benchFocusedTest,
+            [benchId]: path,
+        },
+        selectedTestPath: path,
+        benchTestPaths: state.benchSelectedTests[benchId] || [],
+    })),
+    setRunnerExecutionState: (runnerId, patch) => set((state) => ({
+        testRunSummaryByRunner: {
+            ...state.testRunSummaryByRunner,
+            [runnerId]: {
+                ...(state.testRunSummaryByRunner[runnerId] || createEmptyRunSummary()),
+                ...patch,
+            },
+        },
+        stageDirty: true,
+    })),
+    addCapturedEvent: (runnerId, event) => set((state) => ({
+        capturedEvents: {
+            ...state.capturedEvents,
+            [runnerId]: [
+                ...(state.capturedEvents[runnerId] || []),
+                { ...event, id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, runnerId },
+            ],
+        },
+    })),
+    clearCapturedEvents: (runnerId) => set((state) => ({
+        capturedEvents: { ...state.capturedEvents, [runnerId]: [] },
+    })),
+    updateDeviceConnectionDraft: (moduleId, patch) => set((state) => ({
+        deviceConnectionDrafts: {
+            ...state.deviceConnectionDrafts,
+            [moduleId]: {
+                ...(state.deviceConnectionDrafts[moduleId] || createEmptyDeviceDraft()),
+                ...patch,
+            },
+        },
+        stageDirty: true,
+    })),
+    refreshTestCatalog: async () => {
+        const workingDir = get().workingDir
+        if (!workingDir) {
+            set({ testCatalog: [] })
+            return
+        }
+        try {
+            const entries = await api.file.list('test')
+            const catalog = (entries || [])
+                .filter((entry: any) => entry.type === 'file' && /^test.*\.py$/i.test(entry.name || ''))
+                .map((entry: any) => ({
+                    path: entry.path,
+                    name: entry.path.split('/').pop()?.replace(/\.py$/i, '') || entry.path,
+                    category: categoryFromTestPath(entry.path),
+                }))
+                .sort((left, right) => left.name.localeCompare(right.name, 'ko-KR'))
+            set({ testCatalog: catalog })
+        } catch {
+            set({ testCatalog: [] })
+        }
+    },
+    setWorkbenchPanelVisible: (open) => set({ showWorkbenchPanel: open }),
+    setRunningTerminalPanelVisible: (open) => set({ showRunningTerminalPanel: open }),
+    setOpenCodePanelVisible: (open) => set({ showOpenCodePanel: open }),
+    setDeviceConnectionPanelVisible: (open) => set({ showDeviceConnectionPanel: open }),
 
     toggleTheme: () => set((s) => {
         const newTheme = s.theme === 'light' ? 'dark' : 'light'
+        localStorage.setItem('test-stduio-theme', newTheme)
         localStorage.setItem('dot-theme', newTheme)
         api.studio.updateConfig({ theme: newTheme }).catch(err => console.warn('[studio] theme sync failed', err))
         return { theme: newTheme }
@@ -253,6 +567,18 @@ export const createWorkspaceSlice: StateCreator<
         focusedActId: null,
         inspectorFocus: null,
     }),
+    setSelectedTestPath: (path) => set({ selectedTestPath: path }),
+    addBenchTestPath: (path) => set((state) => ({
+        benchTestPaths: state.benchTestPaths.includes(path) ? state.benchTestPaths : [...state.benchTestPaths, path],
+        selectedTestPath: path,
+    })),
+    removeBenchTestPath: (path) => set((state) => {
+        const nextPaths = state.benchTestPaths.filter((entry) => entry !== path)
+        return {
+            benchTestPaths: nextPaths,
+            selectedTestPath: state.selectedTestPath === path ? (nextPaths[0] || null) : state.selectedTestPath,
+        }
+    }),
 
     setFocusedPerformer: (id) => set({ focusedPerformerId: id }),
     setFocusedAct: (id) => set({ focusedActId: id }),
@@ -345,6 +671,8 @@ export const createWorkspaceSlice: StateCreator<
             selectedPerformerId: null,
             selectedPerformerSessionId: null,
             selectedMarkdownEditorId: null,
+            selectedTestPath: null,
+            benchTestPaths: [],
             focusedPerformerId: null,
             focusedActId: null,
             selectedActId: null,
@@ -365,9 +693,25 @@ export const createWorkspaceSlice: StateCreator<
             lspDiagnostics: {},
             trackingWindow: null,
             isTrackingOpen: false,
+            canvasModules: createInitialCanvasModules(),
+            canvasModuleConnections: [],
+            selectedCanvasModuleId: null,
+            deviceConnectionDrafts: {},
+            benchDeviceBinding: {},
+            runnerBenchBinding: {},
+            benchSelectedTests: {},
+            benchFocusedTest: {},
+            testRunSummaryByBench: {},
+            testRunSummaryByRunner: {},
+            testCatalog: [],
+            showWorkbenchPanel: true,
+            showRunningTerminalPanel: true,
+            showOpenCodePanel: true,
+            showDeviceConnectionPanel: true,
             stageDirty: true,
         }))
         get().initRealtimeEvents()
+        void get().refreshTestCatalog()
         api.studio.activate(normalized).catch(err => console.warn('[studio] activate failed', err))
     },
 
@@ -401,6 +745,8 @@ export const createWorkspaceSlice: StateCreator<
                     selectedPerformerId: null,
                     selectedPerformerSessionId: null,
                     selectedMarkdownEditorId: null,
+                    selectedTestPath: null,
+                    benchTestPaths: [],
                     focusedPerformerId: null,
                     focusedActId: null,
                     selectedActId: null,
@@ -421,9 +767,25 @@ export const createWorkspaceSlice: StateCreator<
                     lspDiagnostics: {},
                     trackingWindow: null,
                     isTrackingOpen: false,
+                    canvasModules: createInitialCanvasModules(),
+                    canvasModuleConnections: [],
+                    selectedCanvasModuleId: null,
+                    deviceConnectionDrafts: {},
+                    benchDeviceBinding: {},
+                    runnerBenchBinding: {},
+                    benchSelectedTests: {},
+                    benchFocusedTest: {},
+                    testRunSummaryByBench: {},
+                    testRunSummaryByRunner: {},
+                    testCatalog: [],
+                    showWorkbenchPanel: true,
+                    showRunningTerminalPanel: true,
+                    showOpenCodePanel: true,
+                    showDeviceConnectionPanel: true,
                     stageDirty: true,
                 })
                 get().initRealtimeEvents()
+                void get().refreshTestCatalog()
                 api.studio.activate(dir).catch(err => console.warn('[studio] activate failed', err))
             }
         } catch (err) {
@@ -455,6 +817,16 @@ export const createWorkspaceSlice: StateCreator<
             sessionConfigMap,
             workingDir,
             trackingWindow,
+            canvasModules,
+            canvasModuleConnections,
+            deviceConnectionDrafts,
+            benchDeviceBinding,
+            runnerBenchBinding,
+            benchSelectedTests,
+            benchFocusedTest,
+            testRunSummaryByBench,
+            testRunSummaryByRunner,
+            testCatalog,
         } = get()
         if (!workingDir) return
         const performersWithSessions = performers.map((a) => {
@@ -481,6 +853,16 @@ export const createWorkspaceSlice: StateCreator<
                 connected: false,
             })),
             trackingWindow,
+            canvasModules,
+            canvasModuleConnections,
+            deviceConnectionDrafts,
+            benchDeviceBinding,
+            runnerBenchBinding,
+            benchSelectedTests,
+            benchFocusedTest,
+            testRunSummaryByBench,
+            testRunSummaryByRunner,
+            testCatalog,
             actChats,
             actPerformerChats,
             actPerformerBindings,
@@ -738,6 +1120,8 @@ export const createWorkspaceSlice: StateCreator<
                 selectedPerformerId: null,
                 selectedPerformerSessionId: null,
                 selectedMarkdownEditorId: null,
+                selectedTestPath: null,
+                benchTestPaths: [],
                 focusedPerformerId: null,
                 focusedActId: null,
                 selectedActId: null,
@@ -772,6 +1156,35 @@ export const createWorkspaceSlice: StateCreator<
                     }
                     : null,
                 isTrackingOpen: false,
+                canvasModules: Array.isArray(data.canvasModules)
+                    ? data.canvasModules
+                        .filter((module: any) => module && typeof module.id === 'string' && typeof module.kind === 'string')
+                        .map((module: any) => ({
+                            id: module.id,
+                            kind: module.kind === 'runningTerminal' ? 'testRunner' : module.kind,
+                            title: typeof module.title === 'string' ? module.title : moduleDefaults(module.kind === 'runningTerminal' ? 'testRunner' : module.kind).title,
+                            x: typeof module.x === 'number' ? module.x : module.position?.x || 120,
+                            y: typeof module.y === 'number' ? module.y : module.position?.y || 96,
+                            width: typeof module.width === 'number' ? module.width : 420,
+                            height: typeof module.height === 'number' ? module.height : 320,
+                        }))
+                    : createInitialCanvasModules(),
+                canvasModuleConnections: Array.isArray(data.canvasModuleConnections)
+                    ? data.canvasModuleConnections.filter((connection: any) => connection && typeof connection.id === 'string' && typeof connection.from === 'string' && typeof connection.to === 'string')
+                    : [],
+                selectedCanvasModuleId: null,
+                deviceConnectionDrafts: data.deviceConnectionDrafts && typeof data.deviceConnectionDrafts === 'object' ? data.deviceConnectionDrafts : {},
+                benchDeviceBinding: data.benchDeviceBinding && typeof data.benchDeviceBinding === 'object' ? data.benchDeviceBinding : {},
+                runnerBenchBinding: data.runnerBenchBinding && typeof data.runnerBenchBinding === 'object' ? data.runnerBenchBinding : {},
+                benchSelectedTests: data.benchSelectedTests && typeof data.benchSelectedTests === 'object' ? data.benchSelectedTests : {},
+                benchFocusedTest: data.benchFocusedTest && typeof data.benchFocusedTest === 'object' ? data.benchFocusedTest : {},
+                testRunSummaryByBench: data.testRunSummaryByBench && typeof data.testRunSummaryByBench === 'object' ? data.testRunSummaryByBench : {},
+                testRunSummaryByRunner: data.testRunSummaryByRunner && typeof data.testRunSummaryByRunner === 'object' ? data.testRunSummaryByRunner : {},
+                testCatalog: Array.isArray(data.testCatalog) ? data.testCatalog : [],
+                showWorkbenchPanel: true,
+                showRunningTerminalPanel: true,
+                showOpenCodePanel: true,
+                showDeviceConnectionPanel: true,
                 loadingActId: null,
                 lspServers: [],
                 lspDiagnostics: {},
@@ -779,6 +1192,7 @@ export const createWorkspaceSlice: StateCreator<
                 workingDir,
             })
             get().initRealtimeEvents()
+            void get().refreshTestCatalog()
 
             // Activate working directory on server
             if (workingDir) {
@@ -825,10 +1239,27 @@ export const createWorkspaceSlice: StateCreator<
                 selectedActSessionId: null,
                 selectedPerformerSessionId: null,
                 selectedMarkdownEditorId: null,
+                selectedTestPath: null,
+                benchTestPaths: [],
                 inspectorFocus: null,
                 editingTarget: null,
                 trackingWindow: null,
                 isTrackingOpen: false,
+                canvasModules: createInitialCanvasModules(),
+                canvasModuleConnections: [],
+                selectedCanvasModuleId: null,
+                deviceConnectionDrafts: {},
+                benchDeviceBinding: {},
+                runnerBenchBinding: {},
+                benchSelectedTests: {},
+                benchFocusedTest: {},
+                testRunSummaryByBench: {},
+                testRunSummaryByRunner: {},
+                testCatalog: [],
+                showWorkbenchPanel: true,
+                showRunningTerminalPanel: true,
+                showOpenCodePanel: true,
+                showDeviceConnectionPanel: true,
             })
             api.studio.updateConfig({ lastStage: undefined }).catch(err => console.warn('[studio] clear lastStage failed', err))
         }
@@ -1068,6 +1499,10 @@ export const createWorkspaceSlice: StateCreator<
     closeTrackingWindow: () => set({
         isTrackingOpen: false,
         trackingWindow: null,
+    showWorkbenchPanel: true,
+    showRunningTerminalPanel: true,
+    showOpenCodePanel: true,
+    showDeviceConnectionPanel: true,
         stageDirty: true,
     }),
 

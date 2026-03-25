@@ -20,6 +20,55 @@ import type {
     ActPerformerSessionBinding,
 } from '../types'
 
+export type CanvasModuleKind = 'testBench' | 'testRunner' | 'deviceConnection' | 'stageTracking'
+
+export interface CapturedEvent {
+    id: string
+    runnerId: string
+    timestamp: number
+    code: string
+    data: string
+    raw: string
+}
+
+export interface CanvasModuleInstance {
+    id: string
+    kind: CanvasModuleKind
+    title: string
+    x: number
+    y: number
+    width: number
+    height: number
+}
+
+export interface CanvasModuleConnection {
+    id: string
+    from: string
+    to: string
+}
+
+export interface DeviceConnectionDraft {
+    ip: string
+    port: string
+    gatewayId: string
+    status: 'disconnected' | 'connecting' | 'connected' | 'failed'
+    sessionId: string | null
+    lastConnectedAt: number | null
+    lastError: string | null
+    recentLogs: string[]
+}
+
+export interface TestRunSummary {
+    total: number
+    selected: number
+    passed: number
+    failed: number
+    pending: number
+    running?: boolean
+    currentTestPath?: string | null
+    lastRunAt?: number | null
+}
+
 export interface WorkspaceSlice {
     stageId: string | null
     performers: PerformerNode[]
@@ -31,6 +80,8 @@ export interface WorkspaceSlice {
     selectedPerformerId: string | null
     selectedPerformerSessionId: string | null
     selectedMarkdownEditorId: string | null
+    selectedTestPath: string | null
+    benchTestPaths: string[]
     focusedPerformerId: string | null
     focusedActId: string | null
     selectedActId: string | null
@@ -45,10 +96,43 @@ export interface WorkspaceSlice {
     isAssetLibraryOpen: boolean
     canvasTerminals: CanvasTerminalNode[]
     trackingWindow: CanvasTrackingWindow | null
+    canvasModules: CanvasModuleInstance[]
+    canvasModuleConnections: CanvasModuleConnection[]
+    selectedCanvasModuleId: string | null
+    deviceConnectionDrafts: Record<string, DeviceConnectionDraft>
+    benchDeviceBinding: Record<string, string | null>
+    runnerBenchBinding: Record<string, string | null>
+    benchSelectedTests: Record<string, string[]>
+    benchFocusedTest: Record<string, string | null>
+    testRunSummaryByBench: Record<string, TestRunSummary>
+    testRunSummaryByRunner: Record<string, TestRunSummary>
+    testCatalog: Array<{ path: string; name: string; category: string }>
+    capturedEvents: Record<string, CapturedEvent[]>
+    showWorkbenchPanel: boolean
+    showRunningTerminalPanel: boolean
+    showOpenCodePanel: boolean
+    showDeviceConnectionPanel: boolean
 
     setTerminalOpen: (open: boolean) => void
     setTrackingOpen: (open: boolean) => void
     setAssetLibraryOpen: (open: boolean) => void
+    addCanvasModule: (kind: CanvasModuleKind) => string
+    removeCanvasModule: (id: string) => void
+    selectCanvasModule: (id: string | null) => void
+    updateCanvasModulePosition: (id: string, x: number, y: number) => void
+    connectCanvasModules: (fromId: string, toId: string) => { ok: boolean; reason?: string }
+    disconnectCanvasModules: (connectionId: string) => void
+    setBenchSelectedTests: (benchId: string, paths: string[]) => void
+    setBenchFocusedTest: (benchId: string, path: string | null) => void
+    setRunnerExecutionState: (runnerId: string, patch: Partial<TestRunSummary>) => void
+    updateDeviceConnectionDraft: (moduleId: string, patch: Partial<DeviceConnectionDraft>) => void
+    addCapturedEvent: (runnerId: string, event: Omit<CapturedEvent, 'id' | 'runnerId'>) => void
+    clearCapturedEvents: (runnerId: string) => void
+    refreshTestCatalog: () => Promise<void>
+    setWorkbenchPanelVisible: (open: boolean) => void
+    setRunningTerminalPanelVisible: (open: boolean) => void
+    setOpenCodePanelVisible: (open: boolean) => void
+    setDeviceConnectionPanelVisible: (open: boolean) => void
     toggleTheme: () => void
     addPerformer: (name: string, x: number, y: number) => void
     addPerformerFromAsset: (asset: {
@@ -76,6 +160,9 @@ export interface WorkspaceSlice {
     selectPerformer: (id: string | null) => void
     selectPerformerSession: (sessionId: string | null) => void
     selectMarkdownEditor: (id: string | null) => void
+    setSelectedTestPath: (path: string | null) => void
+    addBenchTestPath: (path: string) => void
+    removeBenchTestPath: (path: string) => void
     setFocusedPerformer: (id: string | null) => void
     setFocusedAct: (id: string | null) => void
     selectAct: (id: string | null) => void

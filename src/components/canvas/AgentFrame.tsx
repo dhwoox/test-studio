@@ -1017,6 +1017,18 @@ export default function AgentFrame({ data, id }: any) {
                                 )}
                             </div>
                             <div className="figma-chat-input__runtime-row">
+                                <button
+                                    className={`mode-toggle figma-chat-input__model-trigger ${performer?.model ? 'is-active' : ''}`}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        setShowModelPicker(true);
+                                    }}
+                                    title={performer?.model ? `${performer.model.provider} / ${performer.model.modelId}` : 'Select model'}
+                                    type="button"
+                                >
+                                    <Cpu size={12} />
+                                    <span>{performer?.model?.modelId || 'Model'}</span>
+                                </button>
                                 <div className="figma-chat-input__mode-group">
                                     <button
                                         className={`mode-toggle ${!isPlanAgent ? 'is-active' : ''}`}

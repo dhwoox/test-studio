@@ -1067,6 +1067,18 @@
     justify-content: space-between;
     gap: 8px;
     width: 100%;
+    flex-wrap: wrap;
+}
+
+.figma-chat-input__model-trigger {
+    max-width: 180px;
+}
+
+.figma-chat-input__model-trigger span {
+    max-width: 108px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .figma-chat-input__mode-group {

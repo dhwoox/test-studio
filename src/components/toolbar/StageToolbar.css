@@ -3,10 +3,10 @@
     align-items: center;
     gap: 8px;
     background: var(--bg-panel);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-main);
+    border-radius: 14px;
     padding: 6px 12px;
-    box-shadow: var(--shadow-dropdown);
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04);
 }
 
 .figma-toolbar__item {
@@ -18,21 +18,30 @@
     color: var(--text-secondary);
 }
 
-.dot-auth-status {
+.figma-toolbar__item--metric {
+    padding: 0 2px;
+}
+
+.figma-toolbar__chip-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--border-main);
     border-radius: 999px;
-    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    padding: 6px 10px;
+    background: color-mix(in srgb, var(--bg-panel) 96%, rgba(255, 255, 255, 0.03));
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
 }
 
-.dot-auth-status--ok {
-    color: #14ae5c;
-}
-
-.dot-auth-status--warn {
-    color: var(--text-main);
-}
-
-.dot-auth-status--warn:hover {
-    background: var(--bg-hover);
+.figma-toolbar__chip-toggle:hover,
+.figma-toolbar__chip-toggle--active {
+    border-color: color-mix(in srgb, var(--accent) 24%, var(--border-main));
+    background: color-mix(in srgb, var(--accent) 7%, var(--bg-panel));
+    color: var(--text-primary);
 }
 
 .figma-divider-v {
@@ -50,7 +59,7 @@
     position: absolute;
     top: calc(100% + 8px);
     left: 0;
-    min-width: 168px;
+    min-width: 186px;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -58,7 +67,7 @@
     background: var(--bg-panel);
     border: 1px solid var(--border-main);
     border-radius: 12px;
-    box-shadow: var(--shadow-dropdown);
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
 }
 
 .figma-toolbar__menu--right {
@@ -69,7 +78,7 @@
 .figma-toolbar__menu-item {
     border: none;
     background: transparent;
-    color: var(--text-main);
+    color: var(--text-primary);
     text-align: left;
     padding: 8px 10px;
     border-radius: 8px;

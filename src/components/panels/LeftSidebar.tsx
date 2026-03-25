@@ -1,15 +1,9 @@
 import { useState, useCallback, useRef } from 'react';
-import { ChevronLeft, LayoutGrid } from 'lucide-react';
-import { useStudioStore } from '../../store';
 import StageExplorer from './StageExplorer';
-import AssetLibrary from './AssetLibrary';
 import './LeftSidebar.css';
 
 export default function LeftSidebar() {
-    const isAssetLibraryOpen = useStudioStore((s) => s.isAssetLibraryOpen);
-    const setAssetLibraryOpen = useStudioStore((s) => s.setAssetLibraryOpen);
-    const [sidebarWidth, setSidebarWidth] = useState(240);
-    const [drawerWidth, setDrawerWidth] = useState(320);
+    const [sidebarWidth, setSidebarWidth] = useState(272);
 
     const useResize = (setter: (w: number) => void, min: number, max: number) => {
         const dragging = useRef(false);
@@ -44,36 +38,28 @@ export default function LeftSidebar() {
         return onMouseDown;
     };
 
-    const onSidebarResize = useResize(setSidebarWidth, 180, 400);
-    const onDrawerResize = useResize(setDrawerWidth, 240, 480);
+    const onSidebarResize = useResize(setSidebarWidth, 220, 420);
 
     return (
-        <div className={`sidebar-container ${isAssetLibraryOpen ? 'sidebar-container--drawer-open' : ''}`}>
+        <div className="sidebar-container">
             <div className="figma-sidebar" style={{ width: sidebarWidth }}>
+                <div className="sidebar-brief">
+                    <span className="sidebar-brief__eyebrow">Suprema GSDK Console</span>
+                    <strong className="sidebar-brief__title">test-studio</strong>
+                    <p className="sidebar-brief__copy">
+                        장치 연결, 이벤트 모니터링, 테스트 검증, OpenCode 분석 루프를 한 화면에 모읍니다.
+                    </p>
+                    <div className="sidebar-brief__chips" aria-hidden="true">
+                        <span>장치 연결</span>
+                        <span>이벤트</span>
+                        <span>검증</span>
+                        <span>OpenCode</span>
+                    </div>
+                </div>
                 <div className="sidebar-main-top" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
                     <StageExplorer />
                 </div>
-                <div className="sidebar-main-bottom sidebar-main-bottom--asset-drawer">
-                    <button
-                        className={`asset-library-btn ${isAssetLibraryOpen ? 'active' : ''}`}
-                        onClick={() => setAssetLibraryOpen(!isAssetLibraryOpen)}
-                    >
-                        <LayoutGrid size={14} />
-                        <span>Asset Library</span>
-                        <ChevronLeft size={12} className={`asset-library-arrow ${isAssetLibraryOpen ? 'rotated' : ''}`} />
-                    </button>
-                </div>
-                <div
-                    className={`sidebar-resize-handle ${isAssetLibraryOpen ? 'sidebar-resize-handle--occluded' : ''}`}
-                    onMouseDown={onSidebarResize}
-                />
-            </div>
-            <div
-                className={`sidebar-drawer left-drawer ${isAssetLibraryOpen ? 'open' : ''}`}
-                style={isAssetLibraryOpen ? { width: drawerWidth } : undefined}
-            >
-                <div className="sidebar-resize-handle sidebar-resize-handle--drawer" onMouseDown={onDrawerResize} />
-                <AssetLibrary onClose={() => setAssetLibraryOpen(false)} />
+                <div className="sidebar-resize-handle" onMouseDown={onSidebarResize} />
             </div>
         </div>
     );

@@ -264,6 +264,16 @@ export default function TerminalPanel({ isOpen, onToggle, height, onHeightChange
         connect('create');
     }, [connect]);
 
+    const killAllSessions = useCallback(() => {
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+            sessions.forEach((session) => {
+                wsRef.current?.send(JSON.stringify({ type: 'kill', id: session.id }));
+            });
+        }
+        setSessions([]);
+        setActiveId('');
+    }, [sessions]);
+
     const killSession = useCallback((id: string, e: React.MouseEvent) => {
         e.stopPropagation();
         if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -389,7 +399,7 @@ export default function TerminalPanel({ isOpen, onToggle, height, onHeightChange
                 </div>
 
                 <div className="terminal-header-actions">
-                    <button onClick={onToggle} title="Close Panel">
+                    <button onClick={() => { killAllSessions(); onToggle(); }} title="Close Panel">
                         <ChevronDown size={14} />
                     </button>
                 </div>

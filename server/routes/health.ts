@@ -11,7 +11,7 @@ import {
     type StudioConfig,
 } from '../lib/config.js'
 import { invalidateAll } from '../lib/cache.js'
-import { resolveRequestWorkingDir } from '../lib/request-context.js'
+import { resolveRequestWorkingDir, resolveAuthorizedWorkingDir } from '../lib/request-context.js'
 
 const execAsync = promisify(exec)
 
@@ -59,6 +59,15 @@ health.post('/api/studio/activate', async (c) => {
         }
     } catch {
         return c.json({ error: `Directory not found: ${resolved}` }, 400)
+    }
+
+    // Security: if ALLOWED_PROJECT_ROOTS is set, restrict activation to those roots
+    if (process.env.ALLOWED_PROJECT_ROOTS) {
+        try {
+            resolveAuthorizedWorkingDir(resolved, c)
+        } catch {
+            return c.json({ error: '허용되지 않은 프로젝트 디렉터리입니다' }, 403)
+        }
     }
 
     setActiveProjectDir(resolved)

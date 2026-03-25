@@ -17,6 +17,8 @@ import chatRoutes from './routes/chat.js'
 import opencodeRoutes from './routes/opencode.js'
 import compileRoutes from './routes/compile.js'
 import dotRoutes from './routes/dot.js'
+import testRoutes from './routes/test.js'
+import deviceRoutes from './routes/device.js'
 
 // Config
 import { PORT, OPENCODE_URL, STUDIO_DIR, IS_PRODUCTION, getActiveProjectDir } from './lib/config.js'
@@ -46,6 +48,8 @@ if (IS_PRODUCTION) {
     app.route('/', opencodeRoutes)
     app.route('/', compileRoutes)
     app.route('/', dotRoutes)
+    app.route('/', testRoutes)
+    app.route('/', deviceRoutes)
 
     // Serve static assets
     app.use('/assets/*', serveStatic({ root: clientDir }))
@@ -77,6 +81,8 @@ if (IS_PRODUCTION) {
     app.route('/', opencodeRoutes)
     app.route('/', compileRoutes)
     app.route('/', dotRoutes)
+    app.route('/', testRoutes)
+    app.route('/', deviceRoutes)
 }
 
 // ── Start Server ────────────────────────────────────────
@@ -84,7 +90,7 @@ await ensureOpencodeSidecar().catch((err) => {
     console.warn(`OpenCode sidecar is not ready yet: ${err instanceof Error ? err.message : String(err)}`)
 })
 
-console.log(`\n🎪 DOT Studio Server${IS_PRODUCTION ? ' (production)' : ' (dev)'}`)
+console.log(`\n🎪 test-studio Server${IS_PRODUCTION ? ' (production)' : ' (dev)'}`)
 console.log(`   API:      http://localhost:${PORT}`)
 console.log(`   OpenCode: ${OPENCODE_URL} (${isManagedOpencode() ? 'managed sidecar' : 'external'})`)
 console.log(`   Project:  ${getActiveProjectDir()}`)

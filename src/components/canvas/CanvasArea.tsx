@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useRef } from 'react';
 import { ReactFlow, Background, useReactFlow, useNodesState } from '@xyflow/react';
 import type { Node, NodeChange, ReactFlowInstance, Viewport } from '@xyflow/react';
 import { useDroppable } from '@dnd-kit/core';
-import { Maximize, Minimize, Maximize2, Minimize2 } from 'lucide-react';
+import { Hand, Maximize, Minimize, Maximize2, Minimize2 } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import { useStudioStore } from '../../store';
 import AgentFrame from './AgentFrame';
@@ -17,6 +17,11 @@ import { coerceStudioApiError } from '../../lib/api-errors';
 import { showToast } from '../../lib/toast';
 import { usePreventBrowserZoom } from '../../hooks/usePreventBrowserZoom';
 import StageToolbar from '../toolbar/StageToolbar';
+import CenterStatusIsland from './CenterStatusIsland';
+import RunningTerminalSurface from './RunningTerminalSurface';
+import TestCaseWorkbenchPanel from './TestCaseWorkbenchPanel';
+import DeviceConnectionModule from './DeviceConnectionModule';
+import ModuleInspectorPanel from './ModuleInspectorPanel';
 
 function assetRefLabel(
     ref: { kind: 'registry'; urn: string } | { kind: 'draft'; draftId: string } | null | undefined,
@@ -79,7 +84,15 @@ function getCanvasWindowZIndex({
     return 1;
 }
 
-function CustomControls() {
+function CustomControls({
+    zoomPercent,
+    handToolEnabled,
+    onToggleHandTool,
+}: {
+    zoomPercent: number
+    handToolEnabled: boolean
+    onToggleHandTool: () => void
+}) {
     const { fitView, zoomIn, zoomOut, getViewport, setViewport } = useReactFlow();
     const [isFitted, setIsFitted] = useState(false);
     const prevViewport = useRef<Viewport | null>(null);
@@ -92,7 +105,7 @@ function CustomControls() {
             setIsFitted(false);
         } else {
             prevViewport.current = getViewport();
-            fitView({ duration: 400, padding: 0.1, maxZoom: 1 });
+            fitView({ duration: 400, padding: 0.1, maxZoom: 1.2 });
             setIsFitted(true);
         }
     }, [isFitted, fitView, getViewport, setViewport]);
@@ -105,17 +118,17 @@ function CustomControls() {
             setFocusedPerformer(null);
             setFocusedAct(null);
             setTimeout(() => {
-                fitView({ duration: 400, padding: 0.2, maxZoom: 1 });
+                fitView({ duration: 400, padding: 0.2, maxZoom: 1.2 });
             }, 50);
         } else if (selectedPerformerId) {
             setFocusedPerformer(selectedPerformerId);
             setTimeout(() => {
-                fitView({ duration: 400, padding: 0.15, minZoom: 1, maxZoom: 1, nodes: [{ id: selectedPerformerId }] });
+                fitView({ duration: 400, padding: 0.15, minZoom: 0.9, maxZoom: 1.2, nodes: [{ id: selectedPerformerId }] });
             }, 60);
         } else if (selectedActId) {
             setFocusedAct(selectedActId);
             setTimeout(() => {
-                fitView({ duration: 400, padding: 0.15, minZoom: 1, maxZoom: 1, nodes: [{ id: selectedActId }] });
+                fitView({ duration: 400, padding: 0.15, minZoom: 0.9, maxZoom: 1.2, nodes: [{ id: selectedActId }] });
             }, 60);
         }
     }, [editingTarget, focusedActId, focusedPerformerId, selectedActId, selectedPerformerId, setFocusedAct, setFocusedPerformer, fitView]);
@@ -128,12 +141,20 @@ function CustomControls() {
             <button className="canvas-controls__btn" onClick={() => zoomOut({ duration: 200 })} title="Zoom Out">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="5" y1="12" x2="19" y2="12" /></svg>
             </button>
+            <span className="canvas-controls__zoom">{zoomPercent}%</span>
+            <button
+                className={`canvas-controls__btn ${handToolEnabled ? 'canvas-controls__btn--active' : ''}`}
+                onClick={onToggleHandTool}
+                title="Pan tool"
+            >
+                <Hand size={14} />
+            </button>
             {(selectedPerformerId || selectedActId) && editingTarget?.type !== 'act' && (
-                <button className="canvas-controls__btn" onClick={toggleFocus} title={(focusedPerformerId || focusedActId) ? "Exit Focus Mode" : selectedActId ? "Focus Selected Act" : "Focus Selected Performer"}>
+                <button className="canvas-controls__btn" onClick={toggleFocus} title={(focusedPerformerId || focusedActId) ? "Exit Focus" : selectedActId ? "Focus Flow" : "Focus Runner"}>
                     {(focusedPerformerId || focusedActId) ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                 </button>
             )}
-            <button className="canvas-controls__btn" onClick={toggleFitView} title={isFitted ? "Restore View" : "Fit to Screen"}>
+            <button className="canvas-controls__btn" onClick={toggleFitView} title={isFitted ? "Restore View" : "Fit Bench"}>
                 {isFitted ? <Minimize size={14} /> : <Maximize size={14} />}
             </button>
         </div>
@@ -200,10 +221,25 @@ export default function CanvasArea() {
         removePerformerMcp,
         setInspectorFocus,
         closeEditor,
+        canvasModules,
+        canvasModuleConnections,
+        selectedCanvasModuleId,
+        selectCanvasModule,
+        updateCanvasModulePosition,
+        removeCanvasModule,
+        connectCanvasModules,
+        disconnectCanvasModules,
     } = useStudioStore();
     const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
     const [transformTarget, setTransformTarget] = useState<{ id: string; type: CanvasNodeKind } | null>(null);
     const [reactFlowInstance, setReactFlowInstance] = useState<ReactFlowInstance<Node> | null>(null);
+    const [canvasZoom, setCanvasZoom] = useState(1);
+    const [handToolEnabled, setHandToolEnabled] = useState(false);
+    const [workAreaSize, setWorkAreaSize] = useState({ width: 0, height: 0 });
+    const [draggingFrom, setDraggingFrom] = useState<string | null>(null);
+    const [dragCursorPos, setDragCursorPos] = useState<{ x: number; y: number } | null>(null);
+    const [hoverTargetId, setHoverTargetId] = useState<string | null>(null);
+    const inspectorVisible = !!selectedCanvasModuleId;
     const { active, isOver: isCanvasDropOver, setNodeRef: setCanvasDropRef } = useDroppable({
         id: 'canvas-root-dropzone',
         data: {
@@ -214,11 +250,65 @@ export default function CanvasArea() {
     // Prevent Ctrl+wheel / pinch-to-zoom from zooming the browser viewport.
     // Only the canvas should respond to zoom gestures.
     const canvasAreaRef = useRef<HTMLDivElement | null>(null);
+    const workAreaRef = useRef<HTMLDivElement | null>(null);
     usePreventBrowserZoom(canvasAreaRef);
     const setCanvasRefs = useCallback((node: HTMLDivElement | null) => {
         canvasAreaRef.current = node;
         setCanvasDropRef(node);
     }, [setCanvasDropRef]);
+
+    useEffect(() => {
+        if (!workAreaRef.current) return;
+        const element = workAreaRef.current;
+        const update = () => {
+            setWorkAreaSize({
+                width: element.clientWidth,
+                height: element.clientHeight,
+            });
+        };
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    const beginModuleDrag = useCallback((
+        event: React.MouseEvent,
+        moduleId: string,
+        current: { x: number; y: number; width: number; height: number },
+    ) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const bounds = workAreaRef.current?.getBoundingClientRect();
+
+        const onMove = (moveEvent: MouseEvent) => {
+            const deltaX = moveEvent.clientX - startX;
+            const deltaY = moveEvent.clientY - startY;
+            const nextX = current.x + deltaX;
+            const nextY = current.y + deltaY;
+            if (!bounds) {
+                updateCanvasModulePosition(moduleId, nextX, nextY);
+                return;
+            }
+            const clampedX = Math.max(12, Math.min(nextX, bounds.width - current.width - 12));
+            const clampedY = Math.max(12, Math.min(nextY, bounds.height - current.height - 12));
+            updateCanvasModulePosition(moduleId, clampedX, clampedY);
+        };
+
+        const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+        };
+
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
+    }, [updateCanvasModulePosition]);
 
     const clearTransformTarget = useCallback(() => {
         setTransformTarget(null);
@@ -623,7 +713,10 @@ export default function CanvasArea() {
         selectPerformer(null);
         selectAct(null);
         selectMarkdownEditor(null);
-    }, [clearTransformTarget, closeEditor, selectAct, selectMarkdownEditor, selectPerformer]);
+        selectCanvasModule(null);
+        setDraggingFrom(null);
+        setDragCursorPos(null);
+    }, [clearTransformTarget, closeEditor, selectAct, selectCanvasModule, selectMarkdownEditor, selectPerformer]);
 
     const handleNodesChange = useCallback((changes: NodeChange<Node>[]) => {
         // Filter out 'select' changes — selection is driven externally by Zustand selectedPerformerId
@@ -661,21 +754,207 @@ export default function CanvasArea() {
     }, [nodes, onNodesChange, updateActBounds, updateMarkdownEditorSize, updatePerformerSize, updateCanvasTerminalSize, updateTrackingWindowSize]);
 
     const canvasDropLabel = active?.data?.current?.kind === 'act'
-        ? 'Drop to import this act into the current stage'
+        ? 'Drop to import this flow into the current bench'
         : active?.data?.current?.kind === 'performer'
-            ? 'Drop to add this performer to the current stage'
+            ? 'Drop to add this runner to the current bench'
             : null;
 
+    useEffect(() => {
+        if (!workAreaSize.width || !workAreaSize.height) return;
+        canvasModules.forEach((module) => {
+            const width = Math.min(module.width, Math.max(320, workAreaSize.width - 24));
+            const height = Math.min(module.height, Math.max(220, workAreaSize.height - 120));
+            const nextX = Math.max(12, Math.min(module.x, workAreaSize.width - width - 12));
+            const nextY = Math.max(72, Math.min(module.y, workAreaSize.height - height - 20));
+            if (nextX !== module.x || nextY !== module.y) {
+                updateCanvasModulePosition(module.id, nextX, nextY);
+            }
+        });
+    }, [canvasModules, updateCanvasModulePosition, workAreaSize.height, workAreaSize.width]);
+
+    const renderedModules = canvasModules.map((module) => {
+        const frameWidth = Math.min(module.width, Math.max(320, workAreaSize.width - 24));
+        const frameHeight = Math.min(module.height, Math.max(220, workAreaSize.height - 120));
+        const frameLeft = Math.max(12, Math.min(module.x, Math.max(12, workAreaSize.width - frameWidth - 12)));
+        const frameTop = Math.max(72, Math.min(module.y, Math.max(72, workAreaSize.height - frameHeight - 20)));
+        return {
+            ...module,
+            frameWidth,
+            frameHeight,
+            frameLeft,
+            frameTop,
+        };
+    });
+
+    const connectorPaths = canvasModuleConnections.map((connection) => {
+        const fromModule = renderedModules.find((module) => module.id === connection.from);
+        const toModule = renderedModules.find((module) => module.id === connection.to);
+        if (!fromModule || !toModule) return null;
+        return {
+            id: connection.id,
+            from: {
+                x: fromModule.frameLeft + fromModule.frameWidth,
+                y: fromModule.frameTop + (fromModule.frameHeight * 0.5),
+            },
+            to: {
+                x: toModule.frameLeft,
+                y: toModule.frameTop + (toModule.frameHeight * 0.5),
+            },
+        };
+    }).filter(Boolean) as Array<{ id: string; from: { x: number; y: number }; to: { x: number; y: number } }>;
+
+    const renderModuleContent = useCallback((kind: string, moduleId: string) => {
+        if (kind === 'stageTracking') {
+            return (
+                <section className="canvas-inline-card">
+                    <div className="canvas-inline-card__header">
+                        <div>
+                            <span className="canvas-inline-card__eyebrow">변경 추적</span>
+                            <strong className="canvas-inline-card__title">Git 변경 사항 모니터링</strong>
+                        </div>
+                        <button type="button" className="canvas-inline-card__close" onClick={() => removeCanvasModule(moduleId)} title="변경 추적 닫기">
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+                        </button>
+                    </div>
+                    <p className="canvas-inline-card__body">커밋되지 않은 파일 변경 사항을 실시간으로 추적합니다.</p>
+                </section>
+            );
+        }
+        return null;
+    }, [removeCanvasModule]);
+
     return (
-        <div className="figma-canvas-area" ref={setCanvasRefs}>
+        <div className={`figma-canvas-area ${handToolEnabled ? 'hand-mode' : ''}`} ref={setCanvasRefs}>
+            <div
+                className={`canvas-work-area ${inspectorVisible ? 'has-inspector' : ''}`}
+                ref={workAreaRef}
+                onMouseMove={draggingFrom ? (e) => {
+                    const bounds = workAreaRef.current?.getBoundingClientRect();
+                    if (bounds) setDragCursorPos({ x: e.clientX - bounds.left, y: e.clientY - bounds.top });
+                } : undefined}
+                onMouseUp={draggingFrom ? () => { setDraggingFrom(null); setDragCursorPos(null); setHoverTargetId(null); } : undefined}
+            >
             <div className="canvas-top-right-bar">
-                <CustomControls />
                 <StageToolbar />
             </div>
+            {(connectorPaths.length > 0 || (draggingFrom && dragCursorPos)) ? (
+                <svg
+                    className="canvas-connector-layer"
+                    width={workAreaSize.width || 0}
+                    height={workAreaSize.height || 0}
+                    aria-hidden="true"
+                    style={{ pointerEvents: draggingFrom ? 'none' : undefined }}
+                    onMouseMove={draggingFrom ? (e) => {
+                        const bounds = workAreaRef.current?.getBoundingClientRect();
+                        if (bounds) setDragCursorPos({ x: e.clientX - bounds.left, y: e.clientY - bounds.top });
+                    } : undefined}
+                    onMouseUp={draggingFrom ? () => { setDraggingFrom(null); setDragCursorPos(null); } : undefined}
+                >
+                    {connectorPaths.map((connector) => {
+                        const controlX = (connector.from.x + connector.to.x) / 2;
+                        const path = `M ${connector.from.x} ${connector.from.y} C ${controlX} ${connector.from.y}, ${controlX} ${connector.to.y}, ${connector.to.x} ${connector.to.y}`;
+                        return (
+                            <g key={connector.id} onClick={() => disconnectCanvasModules(connector.id)}>
+                                <path d={path} className="canvas-connector-layer__path" />
+                                <circle cx={connector.from.x} cy={connector.from.y} r="5" className="canvas-connector-layer__dot" />
+                                <circle cx={connector.to.x} cy={connector.to.y} r="5" className="canvas-connector-layer__dot" />
+                            </g>
+                        );
+                    })}
+                    {(() => {
+                        if (!draggingFrom || !dragCursorPos) return null;
+                        const draggingModule = renderedModules.find((m) => m.id === draggingFrom);
+                        if (!draggingModule) return null;
+                        const fx = draggingModule.frameLeft + draggingModule.frameWidth;
+                        const fy = draggingModule.frameTop + draggingModule.frameHeight * 0.5;
+                        const tx = dragCursorPos.x;
+                        const ty = dragCursorPos.y;
+                        const controlX = (fx + tx) / 2;
+                        const previewPath = `M ${fx} ${fy} C ${controlX} ${fy}, ${controlX} ${ty}, ${tx} ${ty}`;
+                        return <path d={previewPath} className="canvas-connector-layer__preview" />;
+                    })()}
+                </svg>
+            ) : null}
+            {renderedModules.map((module) => {
+                const { frameWidth, frameHeight, frameLeft, frameTop } = module;
+                return (
+                <div
+                    key={module.id}
+                    className={`canvas-module-shell ${selectedCanvasModuleId === module.id ? 'is-selected' : ''}`}
+                    style={{
+                        left: frameLeft,
+                        top: frameTop,
+                        width: frameWidth,
+                        height: frameHeight,
+                        transform: `scale(${canvasZoom})`,
+                        transformOrigin: 'top left',
+                    }}
+                    onMouseDown={() => selectCanvasModule(module.id)}
+                >
+                    <div
+                        className="canvas-module-shell__body"
+                        onMouseDown={handToolEnabled ? (event) => beginModuleDrag(event, module.id, { x: frameLeft, y: frameTop, width: frameWidth, height: frameHeight }) : undefined}
+                    >
+                        {module.kind === 'testBench' ? <TestCaseWorkbenchPanel moduleId={module.id} onClose={() => removeCanvasModule(module.id)} />
+                            : module.kind === 'testRunner' ? <RunningTerminalSurface moduleId={module.id} onClose={() => removeCanvasModule(module.id)} />
+                                : module.kind === 'deviceConnection' ? <DeviceConnectionModule moduleId={module.id} onClose={() => removeCanvasModule(module.id)} />
+                                    : renderModuleContent(module.kind, module.id)}
+                        {module.kind === 'deviceConnection' || module.kind === 'testBench' ? (
+                            <button
+                                type="button"
+                                className={`canvas-module-handle canvas-module-handle--output ${draggingFrom === module.id ? 'is-active' : ''}`}
+                                onMouseDown={(event) => {
+                                    event.stopPropagation();
+                                    event.preventDefault();
+                                    const bounds = workAreaRef.current?.getBoundingClientRect();
+                                    if (bounds) setDragCursorPos({ x: event.clientX - bounds.left, y: event.clientY - bounds.top });
+                                    setDraggingFrom(module.id);
+                                }}
+                                title="Drag to connect"
+                            />
+                        ) : null}
+                        {module.kind === 'testBench' || module.kind === 'testRunner' ? (
+                            <button
+                                type="button"
+                                className={`canvas-module-handle canvas-module-handle--input ${hoverTargetId === module.id && draggingFrom ? 'is-hover' : ''}`}
+                                onMouseEnter={() => setHoverTargetId(module.id)}
+                                onMouseLeave={() => setHoverTargetId(null)}
+                                onMouseUp={(event) => {
+                                    event.stopPropagation();
+                                    if (!draggingFrom) return;
+                                    const verdict = connectCanvasModules(draggingFrom, module.id);
+                                    if (!verdict.ok) {
+                                        showToast(verdict.reason || '연결할 수 없는 노드입니다.', 'warning', {
+                                            title: 'Canvas connection',
+                                            dedupeKey: `canvas-connection:${draggingFrom}:${module.id}`,
+                                        });
+                                    }
+                                    setDraggingFrom(null);
+                                    setDragCursorPos(null);
+                                    setHoverTargetId(null);
+                                }}
+                                title="Drop to connect"
+                            />
+                        ) : null}
+                    </div>
+                </div>
+            )})}
+            <div className="canvas-bottom-center-bar">
+                <CustomControls
+                    zoomPercent={Math.round(canvasZoom * 100)}
+                    handToolEnabled={handToolEnabled}
+                    onToggleHandTool={() => setHandToolEnabled((current) => !current)}
+                />
+                <div className="canvas-bottom-center-bar__island">
+                    <CenterStatusIsland />
+                </div>
+            </div>
+            </div>
+            {inspectorVisible ? <ModuleInspectorPanel /> : null}
             {canvasDropLabel && (
                 <div className={`canvas-drop-overlay ${isCanvasDropOver ? 'is-active' : ''}`}>
                     <div className="canvas-drop-overlay__card">
-                        <div className="canvas-drop-overlay__title">Canvas drop target</div>
+                        <div className="canvas-drop-overlay__title">Bench drop target</div>
                         <div className="canvas-drop-overlay__body">{canvasDropLabel}</div>
                     </div>
                 </div>
@@ -684,16 +963,22 @@ export default function CanvasArea() {
                 nodes={nodes}
                 edges={[]}
                 onInit={setReactFlowInstance}
+                onMove={(_, viewport) => setCanvasZoom(viewport.zoom)}
                 onNodesChange={handleNodesChange}
                 onNodeDragStop={onNodeDragStop}
                 onNodeClick={onNodeClick}
                 onPaneClick={onPaneClick}
                 nodeTypes={nodeTypes}
+                panOnDrag={handToolEnabled ? [1] : false}
+                nodesDraggable={!handToolEnabled}
+                zoomOnScroll
+                minZoom={0.35}
+                maxZoom={2.5}
                 multiSelectionKeyCode={null}
                 selectionKeyCode={null}
                 proOptions={{ hideAttribution: true }}
                 fitView
-                fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
+                fitViewOptions={{ maxZoom: 1.2, padding: 0.2 }}
             >
                 <Background color="var(--border-strong)" gap={16} size={1} />
             </ReactFlow>

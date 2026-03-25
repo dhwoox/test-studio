@@ -85,6 +85,7 @@ export default function App() {
         setApiWorkingDirContext(config.projectDir || null);
         if (config.theme && config.theme !== useStudioStore.getState().theme) {
           useStudioStore.setState({ theme: config.theme });
+          localStorage.setItem('test-stduio-theme', config.theme);
           localStorage.setItem('dot-theme', config.theme);
         }
         if (config.lastStage) {

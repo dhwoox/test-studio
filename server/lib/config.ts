@@ -26,7 +26,7 @@ export const PORT = resolvePort(process.env.PORT, 3001)
 export const OPENCODE_URL = process.env.OPENCODE_URL || 'http://localhost:4096'
 export const OPENCODE_MANAGED = !process.env.OPENCODE_URL
 export const DEFAULT_PROJECT_DIR = resolveDefaultProjectDir()
-export const STUDIO_DIR = process.env.STUDIO_DIR || path.join(os.homedir(), '.dot-studio')
+export const STUDIO_DIR = process.env.STUDIO_DIR || path.join(os.homedir(), '.test-studio')
 export const STUDIO_CONFIG_PATH = path.join(STUDIO_DIR, 'studio-config.json')
 export const IS_PRODUCTION = process.env.DOT_STUDIO_PRODUCTION === '1'
 

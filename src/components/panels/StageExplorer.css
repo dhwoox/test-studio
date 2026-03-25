@@ -105,6 +105,71 @@
     padding: 4px 6px 8px;
 }
 
+.figma-subsection {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+    padding: 6px 4px 8px;
+    border-bottom: 1px solid var(--border-light);
+}
+
+.figma-subsection__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 4px;
+}
+
+.figma-subsection__title {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.figma-subsection__meta {
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.figma-subsection__list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.figma-subsection__filters {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 4px;
+}
+
+.figma-subsection__search {
+    width: 100%;
+    min-height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border-main);
+    border-radius: 10px;
+    background: var(--bg-panel);
+    font-size: 11px;
+    color: var(--text-primary);
+}
+
+.figma-subsection__select {
+    width: 100%;
+    min-height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border-main);
+    border-radius: 10px;
+    background: var(--bg-panel);
+    font-size: 11px;
+    color: var(--text-primary);
+}
+
 /* ── Generic Layer Row ───────────────────────────────── */
 .figma-layer-row {
     display: flex;
